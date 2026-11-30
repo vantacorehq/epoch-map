@@ -24,6 +24,7 @@ lto = true
 codegen-units = 1
 
 [dev-dependencies]
+dashmap = "6"
 loom = "0.7"
 criterion = { version = "0.5", features = ["html_reports"] }
 rand = "0.8"
