@@ -36,12 +36,12 @@ fn run_workload(
     let map = Arc::new(Map::new());
     prefill(&map, KEY_SPACE / 2);
 
-    let total_ops = AtomicU64::new(0);
+    let total_ops = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::with_capacity(threads);
 
     for tid in 0..threads {
         let map = map.clone();
-        let total_ops = &total_ops;
+        let total_ops = Arc::clone(&total_ops);
         handles.push(thread::spawn(move || {
             let mut rng = rand::thread_rng();
             let mut latencies = Vec::with_capacity(ops_per_thread as usize);
