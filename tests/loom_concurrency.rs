@@ -1,13 +1,9 @@
-//! Loom-based formal concurrency tests.
+//! Loom model-checking tests.
 //!
-//! These tests explore all possible interleavings of a small number of
-//! threads. They are expensive and are therefore behind the `loom` feature
-//! (or run only under `cargo test --features loom` / CI with LOOM=1).
+//! The `loom` feature switches the map's atomic primitives to Loom's
+//! instrumented atomics. The model explores interleavings for small maps.
 //!
 //! Run with:
-//!   RUSTFLAGS="--cfg loom" cargo test --test loom_concurrency --features loom -- --nocapture
-//!
-//! or simply:
 //!   cargo test --test loom_concurrency --features loom
 
 #![cfg(feature = "loom")]
