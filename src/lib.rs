@@ -10,7 +10,7 @@
 //! - **100% safe Rust**, `no_std` + `alloc` (optional `std` feature for convenience).
 //! - Zero runtime dependencies.
 //! - Table allocated **once** in `new()`; no further allocations on the hot path.
-//! - `get` / `insert` / `remove` / `get_or_insert*` never take a lock.
+//! - Per-slot atomic ownership serializes mutations without an OS mutex.
 //! - Keys & values are machine words (implement [`Word`]).
 //! - Open addressing + linear probing, power-of-two capacity.
 //! - Epoch-based reclamation of tombstones keeps probe chains correct.
@@ -42,8 +42,7 @@
 //! - A key is written into a slot exactly once; remove only changes state to TOMBSTONE.
 //! - Reclamation of a tombstone is allowed only when the next slot is EMPTY and every
 //!   thread is quiescent (no active `enter`). This preserves linear probing chains.
-//! - All operations are lock-free (progress of the system is guaranteed; individual
-//!   operations may spin briefly on BUSY).
+//! - Operations may spin while a conflicting slot is BUSY; this is not a lock-free progress guarantee.
 //!
 //! ## Memory ordering
 //!
