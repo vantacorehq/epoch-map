@@ -72,7 +72,7 @@ fn spin_wait() {
     #[cfg(feature = "loom")]
     loom::thread::yield_now();
     #[cfg(not(feature = "loom"))]
-    spin_wait();
+    core::hint::spin_loop();
 }
 
 
