@@ -3,9 +3,9 @@ name = "epoch-map"
 version = "0.5.0"
 edition = "2021"
 license = "MIT"
-description = "Fixed-capacity concurrent hash map with quiescent-epoch reclamation (no_std + alloc). High-performance lock-free map."
+description = "Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-epoch reclamation (no_std + alloc)."
 readme = "README.md"
-keywords = ["hashmap", "concurrent", "lock-free", "no_std", "epoch"]
+keywords = ["hashmap", "concurrent", "atomics", "no_std", "epoch"]
 categories = ["data-structures", "concurrency", "no-std"]
 repository = "https://github.com/vantacorehq/epoch-map"
 
