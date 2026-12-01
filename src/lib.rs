@@ -227,6 +227,19 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
 
         let mut freed = 0usize;
+        let no_live_slots = self.slots.iter().all(|slot| {
+            let state = slot.state.load(Ordering::Acquire);
+            state != OCCUPIED && state != BUSY
+        });
+        if no_live_slots {
+            for slot in &self.slots {
+                if slot.state.compare_exchange(
+                    TOMBSTONE, EMPTY, Ordering::AcqRel, Ordering::Relaxed
+                ).is_ok() {
+                    freed += 1;
+                }
+            }
+        }
         loop {
             let mut changed = false;
             for i in (0..N).rev() {
