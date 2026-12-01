@@ -212,6 +212,72 @@ fn update_and_remove_if() {
     map.exit(0);
 }
 
+
+#[test]
+fn fully_tombstoned_table_is_reclaimed_and_reusable() {
+    let map = EpochMap::<u64, u64, 8>::new();
+    for key in 0..8 {
+        assert_eq!(map.insert(key, key), None);
+    }
+    for key in 0..8 {
+        assert_eq!(map.remove(&key), Some(key));
+    }
+    assert_eq!(map.retired(), 8);
+    assert_eq!(map.try_advance_and_reclaim(), 8);
+    assert_eq!(map.retired(), 0);
+    for key in 100..108 {
+        assert_eq!(map.try_insert(key, key), Ok(None));
+    }
+}
+
+#[test]
+fn concurrent_get_or_insert_never_overwrites_the_winner() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let mut handles = vec![];
+    for tid in 0..8u64 {
+        let map = Arc::clone(&map);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            barrier.wait();
+            map.get_or_insert(7, tid + 100)
+        }));
+    }
+    let results: Vec<u64> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+    assert!(results.iter().all(|value| *value == results[0]));
+    assert_eq!(map.get(&7), Some(results[0]));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn update_and_remove_are_serialized_on_the_slot() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    map.insert(1, 10);
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let updater = {
+        let map = Arc::clone(&map);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        thread::spawn(move || {
+            map.update(&1, |value| {
+                entered.wait();
+                release.wait();
+                value + 1
+            })
+        })
+    };
+    entered.wait();
+    let remover = {
+        let map = Arc::clone(&map);
+        thread::spawn(move || map.remove(&1))
+    };
+    release.wait();
+    assert_eq!(updater.join().unwrap(), Some(11));
+    assert_eq!(remover.join().unwrap(), Some(11));
+    assert_eq!(map.get(&1), None);
+}
+
 #[test]
 fn load_factor_and_is_empty() {
     let map = EpochMap::<u64, u64, 16>::new();
