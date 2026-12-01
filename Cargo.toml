@@ -15,7 +15,6 @@ path = "src/lib.rs"
 [features]
 default = ["std"]
 std = []
-# Enable loom model checking tests (cargo test --features loom)
 loom = ["dep:loom"]
 
 [profile.release]
