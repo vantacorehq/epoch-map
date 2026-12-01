@@ -567,12 +567,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         ).is_err() {
                             continue;
                         }
-                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        let mut guard = BusyGuard::new(&slot.state, OCCUPIED);
                         let value = V::from_word(slot.value.load(Ordering::Relaxed));
                         if predicate.take().expect("predicate used once")(&value) {
                             self.retired_count.fetch_add(1, Ordering::Relaxed);
                             self.live_count.fetch_sub(1, Ordering::Relaxed);
-                            drop(BusyGuard { state: guard.state, restore: TOMBSTONE });
+                            guard.restore = TOMBSTONE;
+                            drop(guard);
                             return Some(value);
                         }
                         drop(guard);
