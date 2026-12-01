@@ -57,6 +57,9 @@ extern crate alloc;
 use alloc::boxed::Box;
 use core::fmt;
 use core::marker::PhantomData;
+#[cfg(feature = "loom")]
+use loom::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(feature = "loom"))]
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 const EMPTY: u64 = 0;
@@ -65,6 +68,9 @@ const OCCUPIED: u64 = 2;
 const TOMBSTONE: u64 = 3;
 
 /// Maximum number of concurrent thread ids for the epoch protocol.
+#[cfg(feature = "loom")]
+pub const MAX_THREADS: usize = 2;
+#[cfg(not(feature = "loom"))]
 pub const MAX_THREADS: usize = 128;
 
 /// Types that can be stored: they must round-trip through a `u64` losslessly.
