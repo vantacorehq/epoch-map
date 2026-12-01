@@ -15,15 +15,11 @@ path = "src/lib.rs"
 [features]
 default = ["std"]
 std = []
-loom = ["dep:loom"]
 
 [profile.release]
 debug = false
 lto = true
 codegen-units = 1
-
-[dependencies]
-loom = { version = "0.7", optional = true }
 
 [dev-dependencies]
 dashmap = "6"
