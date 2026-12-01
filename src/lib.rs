@@ -122,6 +122,24 @@ impl Slot {
 ///
 /// `N` must be a power of two. Load factor should stay comfortably below 1.0
 /// because tombstones also occupy slots until reclaimed.
+struct BusyGuard<'a> {
+    state: &'a AtomicU64,
+    restore: u64,
+}
+
+impl<'a> BusyGuard<'a> {
+    #[inline]
+    fn new(state: &'a AtomicU64, restore: u64) -> Self {
+        Self { state, restore }
+    }
+}
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.state.store(self.restore, Ordering::Release);
+    }
+}
+
 pub struct EpochMap<K, V, const N: usize> {
     slots: Box<[Slot]>,
     epoch_global: AtomicU64,
