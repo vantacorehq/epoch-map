@@ -4,16 +4,16 @@
 
 # epoch-map
 
-**Lock-free concurrent hash map** with quiescent-epoch reclamation.
+**Fixed-capacity concurrent hash map** with atomic slot ownership and quiescent-epoch reclamation.
 
 High-performance, zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up front (caches, session tables, in-process indexes, arenas).
 
-## Why this is powerful
+## Design properties
 
 - **100% safe Rust** — no `unsafe`, every slot is three atomics.
 - **Zero runtime dependencies**.
 - Table allocated **once**; hot path does no allocation.
-- Lock-free `get` / `insert` / `remove` / `get_or_insert*` / `update` / `remove_if`.
+- Atomic slot ownership for per-key mutation; no OS mutex or heap allocation on the hot path.
 - Epoch-based reclamation keeps linear-probe chains correct.
 - Atomic live/retired counters + load-factor helper.
 - Capacity is any power-of-two; `MAX_THREADS = 128`.
@@ -23,7 +23,7 @@ High-performance, zero-dependency, `no_std` + `alloc` map for workloads where ca
 
 | Property                    | Guarantee                                                                 |
 |-----------------------------|---------------------------------------------------------------------------|
-| Thread-safety               | Lock-free (system-wide progress). Individual ops may spin on `BUSY`.     |
+| Thread-safety               | Per-slot atomic ownership; conflicting operations may spin on `BUSY`. Not lock-free. |
 | Memory safety               | 100 % safe Rust (`#![forbid(unsafe_code)]`). No data races.              |
 | Linearizability             | `get` / `insert` / `remove` are linearizable w.r.t. the abstract map.    |
 | Reclamation                 | Quiescent-epoch. Tombstones freed only when every thread is quiescent.   |
@@ -85,15 +85,7 @@ cargo test --test loom_concurrency --features loom
 
 ## Benchmarks
 
-Under high contention the critical path is a handful of atomic loads/stores + short linear probe. Typical numbers on a modern x86_64 (illustrative):
-
-| Threads | Read % | Throughput     | p50     | p99     | p99.9   |
-|---------|--------|----------------|---------|---------|---------|
-| 8       | 95     | ~40 Mops/s     | ~40 ns  | ~180 ns | ~400 ns |
-| 8       | 50     | ~18 Mops/s     | ~90 ns  | ~350 ns | ~900 ns |
-| 16      | 95     | ~55 Mops/s     | ~50 ns  | ~250 ns | ~600 ns |
-
-Exact numbers depend on CPU, load factor and key distribution. Run `cargo bench --bench contention` for your machine.
+Performance depends on key distribution, load factor, CPU architecture, and contention. Use the included Criterion benchmarks to measure the target machine; no universal throughput figure is claimed.
 
 ## License
 
