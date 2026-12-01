@@ -25,7 +25,7 @@ High-performance, zero-dependency, `no_std` + `alloc` map for workloads where ca
 |-----------------------------|---------------------------------------------------------------------------|
 | Thread-safety               | Per-slot atomic ownership; conflicting operations may spin on `BUSY`. Not lock-free. |
 | Memory safety               | 100 % safe Rust (`#![forbid(unsafe_code)]`). No data races.              |
-| Linearizability             | `get` / `insert` / `remove` are linearizable w.r.t. the abstract map.    |
+| Linearizability             | Per-key mutations are serialized by an atomic slot-ownership state; reads may overlap a mutation and observe either adjacent value.    |
 | Reclamation                 | Quiescent-epoch. Tombstones freed only when every thread is quiescent.   |
 | Worst-case complexity       | O(N) probe (practically O(1) under moderate load factor).                |
 | Allocation on hot path      | None after construction.                                                  |
@@ -77,11 +77,6 @@ cargo miri test --lib                     # Stacked Borrows + provenance
 cargo bench --bench contention            # high-contention throughput + p99/p99.9
 ```
 
-### Formal concurrency testing (Loom)
-
-```bash
-cargo test --test loom_concurrency --features loom
-```
 
 ## Benchmarks
 
