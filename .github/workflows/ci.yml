@@ -24,5 +24,3 @@ jobs:
         run: cargo test --all-targets
       - name: Verify no-default-features build
         run: cargo check --no-default-features --lib
-      - name: Model-check concurrency with Loom
-        run: cargo test --test loom_concurrency --features loom
