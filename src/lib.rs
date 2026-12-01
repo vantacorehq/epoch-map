@@ -57,9 +57,6 @@ extern crate alloc;
 use alloc::boxed::Box;
 use core::fmt;
 use core::marker::PhantomData;
-#[cfg(feature = "loom")]
-use loom::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-#[cfg(not(feature = "loom"))]
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 const EMPTY: u64 = 0;
@@ -67,19 +64,8 @@ const BUSY: u64 = 1;
 const OCCUPIED: u64 = 2;
 const TOMBSTONE: u64 = 3;
 
-#[inline]
-fn spin_wait() {
-    #[cfg(feature = "loom")]
-    loom::thread::yield_now();
-    #[cfg(not(feature = "loom"))]
-    core::hint::spin_loop();
-}
-
 
 /// Maximum number of concurrent thread ids for the epoch protocol.
-#[cfg(feature = "loom")]
-pub const MAX_THREADS: usize = 2;
-#[cfg(not(feature = "loom"))]
 pub const MAX_THREADS: usize = 128;
 
 /// Types that can be stored: they must round-trip through a `u64` losslessly.
@@ -205,7 +191,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             // SeqCst on reclaiming: full barrier so we never enter while a
             // reclaimer is between the quiescence check and the state stores.
             while self.reclaiming.load(Ordering::SeqCst) {
-                spin_wait();
+                core::hint::spin_loop();
             }
             // SeqCst load of global epoch + SeqCst store of local epoch:
             // establishes a total order with the reclaimer’s observation of
