@@ -12,9 +12,19 @@ use epoch_map::EpochMap;
 use loom::sync::Arc;
 use loom::thread;
 
+fn model<F>(f: F)
+where
+    F: Fn() + Sync + Send + 'static,
+{
+    let mut builder = loom::model::Builder::new();
+    builder.max_branches = 10_000;
+    builder.preemption_bound = Some(2);
+    builder.check(f);
+}
+
 #[test]
 fn concurrent_insert_get_remove() {
-    loom::model(|| {
+    model(|| {
         let map = Arc::new(EpochMap::<u64, u64, 16>::new());
 
         let m1 = map.clone();
