@@ -1,6 +1,6 @@
 //! # epoch-map
 //!
-//! Fixed-capacity, lock-free concurrent hash map with quiescent-epoch reclamation.
+//! Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-epoch reclamation.
 //!
 //! Designed for high-throughput, low-latency concurrent workloads where capacity is known
 //! in advance (caches, arenas, session tables, in-process indexes).
