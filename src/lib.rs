@@ -300,10 +300,15 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         // Relaxed: key is immutable after the initial
                         // Release that published OCCUPIED.
                         if slot.key.load(Ordering::Relaxed) == kw {
-                            // AcqRel: obtain the previous value and publish
-                            // the new one under the same slot ownership.
-                            let old = slot.value.swap(vw, Ordering::AcqRel);
-                            return Ok(Some(V::from_word(old)));
+                            if slot.state.compare_exchange(
+                                OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            ).is_ok() {
+                                let old = slot.value.load(Ordering::Relaxed);
+                                slot.value.store(vw, Ordering::Relaxed);
+                                drop(BusyGuard::new(&slot.state, OCCUPIED));
+                                return Ok(Some(V::from_word(old)));
+                            }
+                            continue;
                         }
                         break;
                     }
@@ -371,13 +376,14 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         self.get(key).is_some()
     }
 
+    /// Return the existing value or insert the supplied value without replacing a
+    /// value concurrently inserted by another thread.
     pub fn get_or_insert(&self, key: K, value: V) -> V {
-        if let Some(v) = self.get(&key) {
-            return v;
+        if let Some(existing) = self.get(&key) {
+            return existing;
         }
-        match self.try_insert(key, value) {
-            Ok(None) => value,
-            Ok(Some(old)) => old,
+        match self.try_insert_if_absent(key, value) {
+            Ok(winner) => winner,
             Err(_) => self.get(&key).expect("table full and key missing"),
         }
     }
@@ -386,15 +392,63 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     where
         F: FnOnce() -> V,
     {
-        if let Some(v) = self.get(&key) {
-            return v;
+        if let Some(existing) = self.get(&key) {
+            return existing;
         }
         let value = f();
-        match self.try_insert(key, value) {
-            Ok(None) => value,
-            Ok(Some(old)) => old,
+        match self.try_insert_if_absent(key, value) {
+            Ok(winner) => winner,
             Err(_) => self.get(&key).expect("table full and key missing"),
         }
+    }
+
+    fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
+        let kw = key.to_word();
+        let vw = value.to_word();
+        let start = Self::start(kw);
+
+        for probe in 0..N {
+            let idx = (start + probe) & (N - 1);
+            let slot = &self.slots[idx];
+            loop {
+                match slot.state.load(Ordering::Acquire) {
+                    EMPTY => {
+                        if slot.state.compare_exchange(
+                            EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
+                        ).is_ok() {
+                            slot.key.store(kw, Ordering::Relaxed);
+                            slot.value.store(vw, Ordering::Relaxed);
+                            slot.state.store(OCCUPIED, Ordering::Release);
+                            self.live_count.fetch_add(1, Ordering::Relaxed);
+                            return Ok(value);
+                        }
+                    }
+                    BUSY => core::hint::spin_loop(),
+                    OCCUPIED => {
+                        if slot.key.load(Ordering::Relaxed) == kw {
+                            return Ok(V::from_word(slot.value.load(Ordering::Acquire)));
+                        }
+                        break;
+                    }
+                    _ => {
+                        if slot.key.load(Ordering::Relaxed) == kw {
+                            if slot.state.compare_exchange(
+                                TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            ).is_ok() {
+                                slot.value.store(vw, Ordering::Relaxed);
+                                slot.state.store(OCCUPIED, Ordering::Release);
+                                self.retired_count.fetch_sub(1, Ordering::Relaxed);
+                                self.live_count.fetch_add(1, Ordering::Relaxed);
+                                return Ok(value);
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        Err(MapFull)
     }
 
     pub fn update<F>(&self, key: &K, f: F) -> Option<V>
@@ -403,6 +457,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     {
         let kw = key.to_word();
         let start = Self::start(kw);
+        let mut update = Some(f);
 
         for probe in 0..N {
             let slot = &self.slots[(start + probe) & (N - 1)];
@@ -414,10 +469,16 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        let old = V::from_word(slot.value.load(Ordering::Acquire));
-                        let new = f(old);
-                        // Release: publish the new value.
-                        slot.value.store(new.to_word(), Ordering::Release);
+                        if slot.state.compare_exchange(
+                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                        ).is_err() {
+                            continue;
+                        }
+                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        let old = V::from_word(slot.value.load(Ordering::Relaxed));
+                        let new = update.take().expect("update closure used once")(old);
+                        slot.value.store(new.to_word(), Ordering::Relaxed);
+                        drop(guard);
                         return Some(new);
                     }
                     _ => {
@@ -446,24 +507,17 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        let v = slot.value.load(Ordering::Acquire);
-                        // AcqRel: claim ownership of the transition and
-                        // publish TOMBSTONE so reclaimers and later probes
-                        // observe it.
-                        if slot
-                            .state
-                            .compare_exchange(
-                                OCCUPIED,
-                                TOMBSTONE,
-                                Ordering::AcqRel,
-                                Ordering::Relaxed,
-                            )
-                            .is_ok()
-                        {
-                            self.retired_count.fetch_add(1, Ordering::Relaxed);
-                            self.live_count.fetch_sub(1, Ordering::Relaxed);
-                            return Some(V::from_word(v));
+                        if slot.state.compare_exchange(
+                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                        ).is_err() {
+                            continue;
                         }
+                        let guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                        let value = V::from_word(slot.value.load(Ordering::Relaxed));
+                        self.retired_count.fetch_add(1, Ordering::Relaxed);
+                        self.live_count.fetch_sub(1, Ordering::Relaxed);
+                        drop(guard);
+                        return Some(value);
                     }
                     _ => {
                         if slot.key.load(Ordering::Relaxed) == kw {
@@ -481,9 +535,43 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     where
         F: FnOnce(&V) -> bool,
     {
-        if let Some(v) = self.get(key) {
-            if pred(&v) {
-                return self.remove(key);
+        let kw = key.to_word();
+        let start = Self::start(kw);
+        let mut predicate = Some(pred);
+
+        for probe in 0..N {
+            let slot = &self.slots[(start + probe) & (N - 1)];
+            loop {
+                match slot.state.load(Ordering::Acquire) {
+                    EMPTY => return None,
+                    BUSY => core::hint::spin_loop(),
+                    OCCUPIED => {
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            break;
+                        }
+                        if slot.state.compare_exchange(
+                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                        ).is_err() {
+                            continue;
+                        }
+                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        let value = V::from_word(slot.value.load(Ordering::Relaxed));
+                        if predicate.take().expect("predicate used once")(&value) {
+                            self.retired_count.fetch_add(1, Ordering::Relaxed);
+                            self.live_count.fetch_sub(1, Ordering::Relaxed);
+                            drop(BusyGuard { state: guard.state, restore: TOMBSTONE });
+                            return Some(value);
+                        }
+                        drop(guard);
+                        return None;
+                    }
+                    _ => {
+                        if slot.key.load(Ordering::Relaxed) == kw {
+                            return None;
+                        }
+                        break;
+                    }
+                }
             }
         }
         None
