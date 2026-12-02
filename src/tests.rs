@@ -140,7 +140,7 @@ fn removing_everything_then_reclaiming_frees_all() {
 }
 
 #[test]
-fn concurrent_work_with_background_reclaimer() {
+fn concurrent_work_with_background_reclaimer_without_manual_registration() {
     let map = Arc::new(EpochMap::<u64, u64, 8192>::new());
     let stop = Arc::new(AtomicBool::new(false));
 
@@ -161,13 +161,9 @@ fn concurrent_work_with_background_reclaimer() {
         workers.push(thread::spawn(move || {
             for i in 0..500u64 {
                 let k = (tid as u64) * 10_000 + i;
-                m.enter(tid);
                 m.insert(k, k);
-                m.exit(tid);
                 if i % 2 == 1 {
-                    m.enter(tid);
                     assert_eq!(m.remove(&k), Some(k));
-                    m.exit(tid);
                 }
             }
         }));
