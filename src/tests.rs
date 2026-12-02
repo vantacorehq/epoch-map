@@ -246,6 +246,45 @@ fn concurrent_get_or_insert_never_overwrites_the_winner() {
 }
 
 #[test]
+fn reclaimer_defers_without_waiting_for_an_active_operation() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    map.insert(1, 1);
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let updater = {
+        let map = Arc::clone(&map);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        thread::spawn(move || {
+            map.update(&1, |value| {
+                entered.wait();
+                release.wait();
+                value + 1
+            })
+        })
+    };
+    entered.wait();
+    assert_eq!(map.try_advance_and_reclaim(), 0);
+    release.wait();
+    assert_eq!(updater.join().unwrap(), Some(2));
+    assert_eq!(map.get(&1), Some(2));
+}
+
+#[test]
+fn fallible_get_or_insert_reports_full_table() {
+    let map = EpochMap::<u64, u64, 4>::new();
+    for key in 0..4 {
+        assert_eq!(map.try_insert(key, key), Ok(None));
+    }
+    assert_eq!(map.try_get_or_insert(2, 99), Ok(2));
+    assert_eq!(map.try_get_or_insert(9, 99), Err(MapFull));
+    let mut called = false;
+    assert_eq!(map.try_get_or_insert_with(1, || { called = true; 88 }), Ok(1));
+    assert!(!called);
+    assert_eq!(map.try_get_or_insert_with(10, || { called = true; 88 }), Err(MapFull));
+    assert!(called);
+}
+#[test]
 fn update_and_remove_are_serialized_on_the_slot() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     map.insert(1, 10);
