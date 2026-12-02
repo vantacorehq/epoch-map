@@ -14,7 +14,7 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 - **Zero runtime dependencies**.
 - Table allocated **once**; hot path does no allocation.
 - Atomic slot ownership for per-key mutation; no OS mutex or heap allocation on the hot path.
-- Epoch-based reclamation keeps linear-probe chains correct.
+- Quiescent-state reclamation keeps linear-probe chains correct.
 - Atomic live/retired counters + load-factor helper.
 - Capacity is any power-of-two; `MAX_THREADS = 128`.
 - Designed for the storage layer that sits under payments and ledgers.
@@ -26,7 +26,7 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 | Thread-safety               | Per-slot atomic ownership; conflicting operations may spin on `BUSY`. Not lock-free. |
 | Memory safety               | 100 % safe Rust (`#![forbid(unsafe_code)]`). No data races.              |
 | Linearizability             | Per-key mutations are serialized by an atomic slot-ownership state; reads may overlap a mutation and observe either adjacent value.    |
-| Reclamation                 | Quiescent-epoch. Tombstones freed only when every thread is quiescent.   |
+| Reclamation                 | Global quiescent-state gate; reclamation returns immediately if any operation or registered batch is active.   |
 | Worst-case complexity       | O(N) probe (practically O(1) under moderate load factor).                |
 | Allocation on hot path      | None after construction.                                                  |
 | `no_std`                    | Fully supported (`default-features = false`).                            |
@@ -54,15 +54,15 @@ map.exit(0);
 let freed = map.try_advance_and_reclaim();
 ```
 
-`insert` panics on full table; `try_insert` returns `Err(MapFull)`.
+`insert` and `get_or_insert` panic on a full table; `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` return `Err(MapFull)`. `Word` is sealed to built-in integer and boolean types.
 
 ## Semantics & safety
 
 - Slot lifecycle: `EMPTY → BUSY → OCCUPIED → TOMBSTONE → EMPTY`.
-- A key is written into a slot exactly once. `remove` only changes state to tombstone; re-insert of the same key revives that slot.
+- A slot's key is written only while the slot is owned in `BUSY`. `remove` preserves the key and changes the state to tombstone; re-inserting the same key revives that slot. A different key can reuse the slot only after reclamation.
 - Tombstones of *other* keys are not reused until `try_advance_and_reclaim` runs under full quiescence. Keep load factor well below 1.0.
 - Reclamation walks backwards and only frees a tombstone when the next slot is `EMPTY`, preserving probe sequences.
-- Every public lookup and mutation enters an internal operation gate; reclamation waits for in-flight operations. `enter`/`exit` are optional and let callers pin a multi-operation batch against reclamation.
+- Every public lookup and mutation enters an internal operation gate. The reclaimer closes the gate and checks the active-operation count once; if any operation or registered batch is active, it reopens the gate and returns `0` rather than waiting for user code. During the bounded scan, new operations briefly spin. `enter`/`exit` are optional and let callers pin a multi-operation batch against reclamation.
 
 ## Memory ordering
 
