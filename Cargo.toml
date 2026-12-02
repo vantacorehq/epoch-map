@@ -1,9 +1,9 @@
 [package]
 name = "epoch-map"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
-description = "Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-epoch reclamation (no_std + alloc)."
+description = "Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-state reclamation (no_std + alloc)."
 readme = "README.md"
 keywords = ["hashmap", "concurrent", "atomics", "no_std", "epoch"]
 categories = ["data-structures", "concurrency", "no-std"]
