@@ -1,6 +1,6 @@
 //! # epoch-map
 //!
-//! Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-epoch reclamation.
+//! Fixed-capacity concurrent hash map with atomic slot ownership and quiescent-state reclamation.
 //!
 //! Designed for high-throughput, low-latency concurrent workloads where capacity is known
 //! in advance (caches, arenas, session tables, in-process indexes).
@@ -13,7 +13,7 @@
 //! - Per-slot atomic ownership serializes mutations without an OS mutex.
 //! - Keys & values are machine words (implement [`Word`]).
 //! - Open addressing + linear probing, power-of-two capacity.
-//! - Epoch-based reclamation of tombstones keeps probe chains correct.
+//! - Quiescent-state reclamation of tombstones keeps probe chains correct.
 //!
 //! ## Quick start
 //!
@@ -39,7 +39,7 @@
 //! ## Safety model
 //!
 //! - Slot states form a monotonic lifecycle: EMPTY → BUSY → OCCUPIED → TOMBSTONE → EMPTY.
-//! - A key is written into a slot exactly once; remove only changes state to TOMBSTONE.
+//! - A slot key is written only while its state is BUSY; remove preserves the key and changes state to TOMBSTONE.
 //! - Reclamation of a tombstone is allowed only when the next slot is EMPTY and every
 //!   thread is quiescent (no active `enter`). This preserves linear probing chains.
 //! - Operations may spin while a conflicting slot is BUSY; this is not a lock-free progress guarantee.
