@@ -44,6 +44,13 @@
 //!   thread is quiescent (no active `enter`). This preserves linear probing chains.
 //! - Operations may spin while a conflicting slot is BUSY; this is not a lock-free progress guarantee.
 //!
+//! ## Reclamation protocol
+//!
+//! Every map operation participates in an internal operation gate, so
+//! reclamation cannot race with lookups or mutations even without explicit
+//! thread registration. The enter/exit API remains available to pin a
+//! multi-operation batch against reclamation.
+//!
 //! ## Memory ordering
 //!
 //! All atomics use the weakest ordering that still provides the required happens-before
@@ -122,6 +129,17 @@ impl Slot {
 ///
 /// `N` must be a power of two. Load factor should stay comfortably below 1.0
 /// because tombstones also occupy slots until reclaimed.
+struct OperationGuard<'a> {
+    active: &'a AtomicUsize,
+}
+
+impl Drop for OperationGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct BusyGuard<'a> {
     state: &'a AtomicU64,
     restore: u64,
@@ -145,6 +163,7 @@ pub struct EpochMap<K, V, const N: usize> {
     epoch_global: AtomicU64,
     epoch_locals: [AtomicU64; MAX_THREADS],
     reclaiming: AtomicBool,
+    active_ops: AtomicUsize,
     retired_count: AtomicUsize,
     live_count: AtomicUsize,
     _marker: PhantomData<fn() -> (K, V)>,
@@ -171,6 +190,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             epoch_global: AtomicU64::new(1),
             epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
             reclaiming: AtomicBool::new(false),
+            active_ops: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
             live_count: AtomicUsize::new(0),
             _marker: PhantomData,
@@ -178,6 +198,21 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     pub const fn capacity(&self) -> usize { N }
+
+    /// Enter an operation critical section that excludes tombstone reclamation.
+    #[inline]
+    fn begin_operation(&self) -> OperationGuard<'_> {
+        loop {
+            while self.reclaiming.load(Ordering::SeqCst) {
+                core::hint::spin_loop();
+            }
+            self.active_ops.fetch_add(1, Ordering::SeqCst);
+            if !self.reclaiming.load(Ordering::SeqCst) {
+                return OperationGuard { active: &self.active_ops };
+            }
+            self.active_ops.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 
     #[inline]
     fn start(key: u64) -> usize { (mix(key) as usize) & (N - 1) }
@@ -233,8 +268,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             return 0;
         }
 
-        // SeqCst loads of every local epoch: must observe the most recent
-        // enter/exit of every thread.
+        // Wait for operations that started before the gate was closed.
+        // SeqCst ordering prevents a new operation from slipping past the gate.
+        while self.active_ops.load(Ordering::SeqCst) != 0 {
+            core::hint::spin_loop();
+        }
+
+        // Explicit enter/exit guards can protect a multi-operation batch.
         if self
             .epoch_locals
             .iter()
@@ -296,6 +336,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     pub fn try_insert(&self, key: K, value: V) -> Result<Option<V>, MapFull> {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
@@ -373,6 +414,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     pub fn get(&self, key: &K) -> Option<V> {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let start = Self::start(kw);
 
@@ -434,6 +476,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
@@ -486,6 +529,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     where
         F: FnOnce(V) -> V,
     {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let start = Self::start(kw);
         let mut update = Some(f);
@@ -525,6 +569,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     pub fn remove(&self, key: &K) -> Option<V> {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let start = Self::start(kw);
 
@@ -562,10 +607,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         None
     }
 
-    pub fn remove_if<F>(&self, key: &K, pred: F) -> Option<V>
-    where
-        F: FnOnce(&V) -> bool,
-    {
+    pub fn remove_if<F>(&self, key: &K, pred: F) -> Option<V> {
+        let _operation = self.begin_operation();
         let kw = key.to_word();
         let start = Self::start(kw);
         let mut predicate = Some(pred);
