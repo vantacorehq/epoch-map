@@ -6,7 +6,7 @@
 
 **Fixed-capacity concurrent hash map** with atomic slot ownership and quiescent-epoch reclamation.
 
-High-performance, zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up front (caches, session tables, in-process indexes, arenas).
+Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up front (caches, session tables, in-process indexes, arenas).
 
 ## Design properties
 
