@@ -4,7 +4,7 @@
 
 # epoch-map
 
-**Fixed-capacity concurrent hash map** with atomic slot ownership and quiescent-epoch reclamation.
+**Fixed-capacity concurrent hash map** with atomic slot ownership and quiescent-state reclamation.
 
 Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up front (caches, session tables, in-process indexes, arenas).
 
