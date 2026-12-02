@@ -62,7 +62,7 @@ let freed = map.try_advance_and_reclaim();
 - A key is written into a slot exactly once. `remove` only changes state to tombstone; re-insert of the same key revives that slot.
 - Tombstones of *other* keys are not reused until `try_advance_and_reclaim` runs under full quiescence. Keep load factor well below 1.0.
 - Reclamation walks backwards and only frees a tombstone when the next slot is `EMPTY`, preserving probe sequences.
-- Skipping `enter`/`exit` is memory-safe but can cause a concurrent reclaim to temporarily “hide” a key.
+- Every public lookup and mutation enters an internal operation gate; reclamation waits for in-flight operations. `enter`/`exit` are optional and let callers pin a multi-operation batch against reclamation.
 
 ## Memory ordering
 
