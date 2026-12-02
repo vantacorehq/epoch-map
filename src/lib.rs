@@ -75,14 +75,20 @@ const TOMBSTONE: u64 = 3;
 /// Maximum number of concurrent thread ids for the epoch protocol.
 pub const MAX_THREADS: usize = 128;
 
-/// Types that can be stored: they must round-trip through a `u64` losslessly.
-pub trait Word: Copy + Eq {
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Built-in machine-word types that round-trip through `u64` losslessly.
+/// This trait is sealed so external implementations cannot violate map invariants.
+pub trait Word: sealed::Sealed + Copy + Eq + Send + Sync {
     fn to_word(self) -> u64;
     fn from_word(w: u64) -> Self;
 }
 
 macro_rules! impl_word {
     ($($t:ty),*) => {$( 
+        impl sealed::Sealed for $t {}
         impl Word for $t {
             #[inline] fn to_word(self) -> u64 { self as u64 }
             #[inline] fn from_word(w: u64) -> Self { w as $t }
@@ -91,6 +97,7 @@ macro_rules! impl_word {
 }
 impl_word!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 
+impl sealed::Sealed for bool {}
 impl Word for bool {
     #[inline]
     fn to_word(self) -> u64 { self as u64 }
@@ -221,7 +228,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     ///
     /// Must be paired with [`exit`]. Distinct `tid`s are required.
     pub fn enter(&self, tid: usize) {
-        debug_assert!(tid < MAX_THREADS);
+        assert!(tid < MAX_THREADS, "thread id must be below MAX_THREADS");
         loop {
             // SeqCst on reclaiming: full barrier so we never enter while a
             // reclaimer is between the quiescence check and the state stores.
@@ -450,29 +457,38 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 
     /// Return the existing value or insert the supplied value without replacing a
-    /// value concurrently inserted by another thread.
+    /// value concurrently inserted by another thread. Panics if the table is full.
     pub fn get_or_insert(&self, key: K, value: V) -> V {
-        if let Some(existing) = self.get(&key) {
-            return existing;
-        }
-        match self.try_insert_if_absent(key, value) {
-            Ok(winner) => winner,
-            Err(_) => self.get(&key).expect("table full and key missing"),
-        }
+        self.try_get_or_insert(key, value).expect("EpochMap is full")
     }
 
+    /// Fallible form of [`get_or_insert`](Self::get_or_insert).
+    pub fn try_get_or_insert(&self, key: K, value: V) -> Result<V, MapFull> {
+        if let Some(existing) = self.get(&key) {
+            return Ok(existing);
+        }
+        self.try_insert_if_absent(key, value)
+    }
+
+    /// Calls `f` only if the key is initially absent. A concurrent insertion may
+    /// win after the initial lookup, in which case the computed value is discarded.
+    /// Panics if the table is full.
     pub fn get_or_insert_with<F>(&self, key: K, f: F) -> V
     where
         F: FnOnce() -> V,
     {
+        self.try_get_or_insert_with(key, f).expect("EpochMap is full")
+    }
+
+    /// Fallible form of [`get_or_insert_with`](Self::get_or_insert_with).
+    pub fn try_get_or_insert_with<F>(&self, key: K, f: F) -> Result<V, MapFull>
+    where
+        F: FnOnce() -> V,
+    {
         if let Some(existing) = self.get(&key) {
-            return existing;
+            return Ok(existing);
         }
-        let value = f();
-        match self.try_insert_if_absent(key, value) {
-            Ok(winner) => winner,
-            Err(_) => self.get(&key).expect("table full and key missing"),
-        }
+        self.try_insert_if_absent(key, f())
     }
 
     fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
@@ -655,6 +671,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         None
     }
 
+    /// Approximate during concurrent mutations; exact after all operations quiesce.
     pub fn len(&self) -> usize {
         self.live_count.load(Ordering::Relaxed)
     }
@@ -678,6 +695,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         self.len() == 0
     }
 
+    /// Approximate during concurrent mutations; includes both live slots and tombstones.
     pub fn load_factor(&self) -> f64 {
         let used = self.len() + self.retired();
         used as f64 / N as f64
