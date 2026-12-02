@@ -262,7 +262,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         // critical section and synchronizes with the SeqCst loads in enter().
         if self
             .reclaiming
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             return 0;
@@ -280,7 +280,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             .iter()
             .any(|l| l.load(Ordering::SeqCst) != 0)
         {
-            self.reclaiming.store(false, Ordering::Release);
+            self.reclaiming.store(false, Ordering::SeqCst);
             return 0;
         }
 
@@ -607,7 +607,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         None
     }
 
-    pub fn remove_if<F>(&self, key: &K, pred: F) -> Option<V> {
+    pub fn remove_if<F>(&self, key: &K, pred: F) -> Option<V>
+    where
+        F: FnOnce(&V) -> bool,
+    {
         let _operation = self.begin_operation();
         let kw = key.to_word();
         let start = Self::start(kw);
