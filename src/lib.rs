@@ -81,6 +81,7 @@ mod sealed {
 
 /// Built-in machine-word types that round-trip through `u64` losslessly.
 /// This trait is sealed so external implementations cannot violate map invariants.
+#[allow(private_bounds)]
 pub trait Word: sealed::Sealed + Copy + Eq + Send + Sync {
     fn to_word(self) -> u64;
     fn from_word(w: u64) -> Self;
@@ -250,7 +251,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     /// Mark this thread quiescent.
     pub fn exit(&self, tid: usize) {
-        debug_assert!(tid < MAX_THREADS);
+        assert!(tid < MAX_THREADS, "thread id must be below MAX_THREADS");
         // SeqCst: the store must be visible to any subsequent reclaimer
         // that loads all local epochs under SeqCst.
         self.epoch_locals[tid].store(0, Ordering::SeqCst);
@@ -275,10 +276,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             return 0;
         }
 
-        // Wait for operations that started before the gate was closed.
-        // SeqCst ordering prevents a new operation from slipping past the gate.
-        while self.active_ops.load(Ordering::SeqCst) != 0 {
-            core::hint::spin_loop();
+        // Do not wait for user code while holding the global gate. If an operation
+        // was already in flight, release the gate and let the caller retry later.
+        if self.active_ops.load(Ordering::SeqCst) != 0 {
+            self.reclaiming.store(false, Ordering::SeqCst);
+            return 0;
         }
 
         // Explicit enter/exit guards can protect a multi-operation batch.
