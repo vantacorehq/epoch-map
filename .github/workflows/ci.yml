@@ -22,5 +22,17 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test all targets
         run: cargo test --all-targets
+      - name: Compile Criterion benchmarks
+        run: cargo bench --no-run
+      - name: Run contention benchmark smoke test
+        run: cargo bench --bench contention -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+      - name: Run DashMap comparison benchmark smoke test
+        run: cargo bench --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit dependencies
+        run: |
+          cargo generate-lockfile
+          cargo audit --deny warnings
       - name: Verify no-default-features build
         run: cargo check --no-default-features --lib
