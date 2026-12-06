@@ -118,6 +118,7 @@ impl fmt::Display for MapFull {
 
 struct Slot {
     state: AtomicU64,
+    readers: AtomicUsize,
     key: AtomicU64,
     value: AtomicU64,
 }
@@ -127,6 +128,7 @@ impl Slot {
     fn new() -> Self {
         Slot {
             state: AtomicU64::new(EMPTY),
+            readers: AtomicUsize::new(0),
             key: AtomicU64::new(0),
             value: AtomicU64::new(0),
         }
@@ -148,21 +150,34 @@ impl Drop for OperationGuard<'_> {
     }
 }
 
+struct ReadGuard<'a>(&'a AtomicUsize);
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 struct BusyGuard<'a> {
-    state: &'a AtomicU64,
+    slot: &'a Slot,
     restore: u64,
 }
 
 impl<'a> BusyGuard<'a> {
     #[inline]
-    fn new(state: &'a AtomicU64, restore: u64) -> Self {
-        Self { state, restore }
+    fn new(slot: &'a Slot, restore: u64) -> Self {
+        // Once BUSY is published, no new reader can pass its state recheck.
+        // Drain readers that pinned the slot before the writer acquired it.
+        while slot.readers.load(Ordering::Acquire) != 0 {
+            core::hint::spin_loop();
+        }
+        Self { slot, restore }
     }
 }
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.state.store(self.restore, Ordering::Release);
+        self.slot.state.store(self.restore, Ordering::Release);
     }
 }
 
@@ -423,7 +438,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
-                                    let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                                    let guard = BusyGuard::new(slot, OCCUPIED);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
                                         continue 'retry;
@@ -488,22 +503,20 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        if slot
-                            .state
-                            .compare_exchange(OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed)
-                            .is_err()
-                        {
+                        // Pin a shared read before touching the key/value pair.
+                        // If a writer already claimed BUSY, release and retry.
+                        slot.readers.fetch_add(1, Ordering::Acquire);
+                        let guard = ReadGuard(&slot.readers);
+                        if slot.state.load(Ordering::Acquire) != OCCUPIED {
+                            drop(guard);
                             continue;
                         }
-                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
-                        // Revalidate after acquiring the slot: a remove/reinsert
-                        // cycle may have changed the key since the first load.
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            let value = V::from_word(slot.value.load(Ordering::Relaxed));
-                            drop(guard);
-                            return Some(value);
-                        }
+                        let slot_key = slot.key.load(Ordering::Relaxed);
+                        let value = slot.value.load(Ordering::Relaxed);
                         drop(guard);
+                        if slot_key == kw {
+                            return Some(V::from_word(value));
+                        }
                         break;
                     }
                     _ => {
@@ -591,25 +604,18 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         BUSY => core::hint::spin_loop(),
                         OCCUPIED => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                if slot
-                                    .state
-                                    .compare_exchange(
-                                        OCCUPIED,
-                                        BUSY,
-                                        Ordering::Acquire,
-                                        Ordering::Relaxed,
-                                    )
-                                    .is_err()
-                                {
+                                slot.readers.fetch_add(1, Ordering::Acquire);
+                                let guard = ReadGuard(&slot.readers);
+                                if slot.state.load(Ordering::Acquire) != OCCUPIED {
+                                    drop(guard);
                                     continue;
                                 }
-                                let guard = BusyGuard::new(&slot.state, OCCUPIED);
-                                if slot.key.load(Ordering::Relaxed) == kw {
-                                    let existing = V::from_word(slot.value.load(Ordering::Relaxed));
-                                    drop(guard);
-                                    return Ok(existing);
-                                }
+                                let slot_key = slot.key.load(Ordering::Relaxed);
+                                let existing = slot.value.load(Ordering::Relaxed);
                                 drop(guard);
+                                if slot_key == kw {
+                                    return Ok(V::from_word(existing));
+                                }
                                 continue 'retry;
                             }
                             break;
