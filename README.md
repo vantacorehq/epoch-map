@@ -26,7 +26,7 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 |-----------------------------|---------------------------------------------------------------------------|
 | Thread-safety               | Per-slot atomic ownership; conflicting operations may spin on `BUSY`. Not lock-free. |
 | Memory safety               | 100 % safe Rust (`#![forbid(unsafe_code)]`). No data races.              |
-| Linearizability             | Readers pin a slot through a shared-reader counter; writers publish BUSY and wait for existing readers to drain. Multiple readers can inspect the same slot concurrently without mixing keys and values across reuse. Unrelated slots proceed independently.    |
+| Linearizability             | Readers pin a slot through a shared-reader counter; writers publish BUSY and wait for existing readers to drain. Multiple readers can inspect the same slot concurrently without mixing keys and values across reuse. Insertions also use 64 sharded probe gates keyed by the initial bucket, preventing duplicate same-key publication while allowing unrelated buckets to proceed independently.    |
 | Reclamation                 | Global quiescent-state gate; reclamation returns immediately if any operation or registered batch is active.   |
 | Worst-case complexity       | O(N) probe (practically O(1) under moderate load factor).                |
 | Allocation on hot path      | None after construction.                                                  |
