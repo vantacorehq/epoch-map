@@ -315,7 +315,8 @@ fn concurrent_insertions_remain_unique_while_earlier_tombstones_recycle() {
         handles.push(thread::spawn(move || {
             barrier.wait();
             for _ in 0..5_000 {
-                assert_eq!(map.try_get_or_insert(second_key, 22), Ok(22));
+                let _ = map.remove(&second_key);
+                map.try_insert(second_key, 22).unwrap();
             }
         }));
     }
