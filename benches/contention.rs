@@ -15,7 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CAPACITY: usize = 1 << 16; // 65536
-const KEY_SPACE: u64 = 1 << 14; // 16384 keys → moderate load factor
+const KEY_SPACE: u64 = 1 << 14; // Broad key space: low collision pressure
+const HOT_KEY_SPACE: u64 = 64; // Hot set: deliberately high collision pressure
 
 type Map = EpochMap<u64, u64, CAPACITY>;
 
@@ -32,6 +33,7 @@ fn run_workload(
     threads: usize,
     read_pct: u8,
     ops_per_thread: u64,
+    key_space: u64,
 ) -> (u64, Vec<Duration>, Duration) {
     let map = Arc::new(Map::new());
     prefill(&map, KEY_SPACE / 2);
@@ -50,7 +52,7 @@ fn run_workload(
             map.enter(tid);
 
             for _ in 0..ops_per_thread {
-                let key = rng.gen_range(0..KEY_SPACE);
+                let key = rng.gen_range(0..key_space);
                 let start = Instant::now();
                 if rng.gen_range(0..100) < read_pct {
                     let _ = black_box(map.get(&key));
@@ -99,19 +101,29 @@ fn bench_contention(c: &mut Criterion) {
     group.sample_size(20);
     group.measurement_time(Duration::from_secs(15));
 
-    // (threads, read_pct)
+    // (threads, read_pct, key_space). Each thread count/read ratio is
+    // measured against both a broad key space and a deliberately hot 64-key set.
     let configs = [
-        (4, 95u8),
-        (4, 50),
-        (8, 95),
-        (8, 50),
-        (16, 95),
-        (16, 50),
+        (4, 95u8, KEY_SPACE),
+        (4, 50, KEY_SPACE),
+        (8, 95, KEY_SPACE),
+        (8, 50, KEY_SPACE),
+        (16, 95, KEY_SPACE),
+        (16, 50, KEY_SPACE),
+        (4, 95, HOT_KEY_SPACE),
+        (4, 50, HOT_KEY_SPACE),
+        (8, 95, HOT_KEY_SPACE),
+        (8, 50, HOT_KEY_SPACE),
+        (16, 95, HOT_KEY_SPACE),
+        (16, 50, HOT_KEY_SPACE),
     ];
 
-    for &(threads, read_pct) in &configs {
+    for &(threads, read_pct, key_space) in &configs {
         let ops_per_thread = 50_000u64;
-        let id = BenchmarkId::new(format!("t{}_r{}", threads, read_pct), "");
+        let id = BenchmarkId::new(
+            format!("t{}_r{}_keys{}", threads, read_pct, key_space),
+            "",
+        );
 
         group.throughput(Throughput::Elements(threads as u64 * ops_per_thread));
         group.bench_function(id, |b| {
@@ -121,7 +133,7 @@ fn bench_contention(c: &mut Criterion) {
                 let mut elapsed = Duration::ZERO;
                 for _ in 0..iters {
                     let (ops, mut lats, workload_elapsed) =
-                        run_workload(threads, read_pct, ops_per_thread);
+                        run_workload(threads, read_pct, ops_per_thread, key_space);
                     elapsed += workload_elapsed;
 
                     lats.sort_unstable();
