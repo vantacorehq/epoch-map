@@ -67,7 +67,7 @@ let freed = map.try_advance_and_reclaim();
 
 ## Memory ordering
 
-All atomics use the weakest ordering that still provides the required happens-before edges. Every load/store/CAS is annotated in the source with a short justification (Acquire / Release / AcqRel / SeqCst / Relaxed).
+The reader-count/slot-state handshake uses `SeqCst` to establish one total order across both atomics. Slot publication uses Acquire/Release; values and approximate counters use Relaxed only where slot ownership or the documented approximation permits it. Critical ordering edges are explained beside the operations.
 
 ## Build & test
 
