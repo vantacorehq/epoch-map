@@ -442,8 +442,14 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
+                                    let mut guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                                    if slot.key.load(Ordering::Relaxed) != kw {
+                                        drop(guard);
+                                        continue 'retry;
+                                    }
                                     slot.value.store(vw, Ordering::Relaxed);
-                                    slot.state.store(OCCUPIED, Ordering::Release);
+                                    guard.restore = OCCUPIED;
+                                    drop(guard);
                                     self.retired_count.fetch_sub(1, Ordering::Relaxed);
                                     self.live_count.fetch_add(1, Ordering::Relaxed);
                                     return Ok(None);
@@ -613,8 +619,14 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
+                                    let mut guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                                    if slot.key.load(Ordering::Relaxed) != kw {
+                                        drop(guard);
+                                        continue 'retry;
+                                    }
                                     slot.value.store(vw, Ordering::Relaxed);
-                                    slot.state.store(OCCUPIED, Ordering::Release);
+                                    guard.restore = OCCUPIED;
+                                    drop(guard);
                                     self.retired_count.fetch_sub(1, Ordering::Relaxed);
                                     self.live_count.fetch_add(1, Ordering::Relaxed);
                                     return Ok(value);
