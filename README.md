@@ -39,7 +39,7 @@ use epoch_map::EpochMap;
 
 let map = EpochMap::<u64, u64, 4096>::new();
 
-map.enter(0);
+let pin = map.pin(0);
 map.insert(1, 100);
 assert_eq!(map.get(&1), Some(100));
 assert!(map.contains_key(&1));
@@ -49,7 +49,7 @@ assert_eq!(map.update(&1, |v| v + 1), Some(101));
 assert_eq!(map.remove_if(&2, |&v| v == 200), Some(200));
 assert_eq!(map.len(), 2);
 assert!(map.load_factor() < 1.0);
-map.exit(0);
+drop(pin); // releases the batch registration, even on early return or panic
 
 // Reclaim tombstones when all threads are quiescent
 let freed = map.try_advance_and_reclaim();
@@ -63,7 +63,7 @@ let freed = map.try_advance_and_reclaim();
 - A slot's key is written only while the slot is owned in `BUSY`. `remove` preserves the key and changes the state to tombstone; re-inserting the same key revives that slot. A different key may reuse the first tombstone in its probe sequence only after the rest of that sequence has been searched, ruling out an existing copy of the key. This also works when the table has no empty slots.
 - The reclaimer separately clears tombstones whose next slot is `EMPTY`, but only while all operations and registered batches are quiescent. Keep load factor well below 1.0.
 - Reclamation walks backwards and only frees a tombstone when the next slot is `EMPTY`, preserving probe sequences.
-- Every public lookup and mutation enters an internal operation gate. The reclaimer closes the gate and checks the active-operation count once; if any operation or registered batch is active, it reopens the gate and returns `0` rather than waiting for user code. During the bounded scan, new operations briefly spin. `enter`/`exit` are optional and let callers pin a multi-operation batch against reclamation.
+- Every public lookup and mutation enters an internal operation gate. The reclaimer closes the gate and checks the active-operation count once; if any operation or registered batch is active, it reopens the gate and returns `0` rather than waiting for user code. During the bounded scan, new operations briefly spin. `pin(tid)` returns an RAII guard for a multi-operation batch; dropping it marks the slot quiescent even during unwinding. Manual `enter`/`exit` remains available for callers that manage registration themselves.
 
 ## Memory ordering
 
