@@ -10,7 +10,7 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 
 ## Design properties
 
-- **100% safe Rust** — no `unsafe`, every slot is three atomics.
+- **100% safe Rust** — no `unsafe`; each slot uses four atomic words for state, reader pins, key and value.
 - **Zero runtime dependencies**.
 - Table allocated **once**; hot path does no allocation.
 - Atomic slot ownership for per-key mutation; no OS mutex or heap allocation on the hot path.
