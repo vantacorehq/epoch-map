@@ -24,7 +24,7 @@
 //! map.enter(0);
 //! assert_eq!(map.insert(1, 100), None);
 //! assert_eq!(map.get(&1), Some(100));
-//! assert_eq!(map.get_or_insert(2, || 200), 200);
+//! assert_eq!(map.get_or_insert_with(2, || 200), 200);
 //! assert_eq!(map.remove(&1), Some(100));
 //! map.exit(0);
 //! let _ = map.try_advance_and_reclaim(); // free tombstones when quiescent
