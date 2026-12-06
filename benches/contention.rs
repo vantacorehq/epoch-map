@@ -111,19 +111,20 @@ fn bench_contention(c: &mut Criterion) {
 
         group.throughput(Throughput::Elements(threads as u64 * ops_per_thread));
         group.bench_function(id, |b| {
-            b.iter_custom(|_iters| {
+            // Criterion must measure elapsed wall-clock time for the workload.
+            // Summing per-operation latencies here measures a different quantity
+            // and produces invalid throughput numbers under concurrency.
+            b.iter(|| {
                 let (ops, mut lats) = run_workload(threads, read_pct, ops_per_thread);
                 lats.sort_unstable();
                 let p50 = percentile(&lats, 0.50);
                 let p99 = percentile(&lats, 0.99);
                 let p999 = percentile(&lats, 0.999);
-                // Print once per sample so the user sees the numbers
                 eprintln!(
                     "  threads={} read%={}  ops={}  p50={:?}  p99={:?}  p99.9={:?}",
                     threads, read_pct, ops, p50, p99, p999
                 );
-                // Return total wall time of the whole run
-                lats.iter().sum::<Duration>()
+                black_box((ops, p50, p99, p999));
             });
         });
     }
