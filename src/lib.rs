@@ -287,6 +287,9 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Publish that this thread is active in the current epoch.
     ///
     /// Must be paired with [`exit`]. Distinct `tid`s are required.
+    ///
+    /// # Panics
+    /// Panics if `tid` is out of range or already registered by a live batch.
     pub fn enter(&self, tid: usize) {
         assert!(tid < MAX_THREADS, "thread id must be below MAX_THREADS");
         loop {
@@ -327,7 +330,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Register a multi-operation batch and automatically unregister on drop.
     ///
     /// Prefer this guard over manual enter / exit when a batch can return early
-    /// or unwind. The same tid must not be used by overlapping guards.
+    /// or unwind. The same tid must not be used by overlapping guards; doing so
+    /// panics.
     pub fn pin(&self, tid: usize) -> EpochGuard<'_, K, V, N> {
         self.enter(tid);
         EpochGuard { map: self, tid }
