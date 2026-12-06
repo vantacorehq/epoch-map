@@ -56,7 +56,7 @@
 //! All atomics use the weakest ordering that still provides the required happens-before
 //! edges. See inline comments on every atomic operation for the justification.
 
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
