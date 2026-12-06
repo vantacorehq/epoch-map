@@ -134,10 +134,12 @@ fn reclamation_reduces_tombstones() {
         map.insert(i, i);
         map.remove(&i);
     }
-    assert_eq!(map.retired_approx(), 10);
+    // Inserts reuse an available tombstone instead of accumulating
+    // retired slots while the table still has a reusable probe position.
+    assert_eq!(map.retired_approx(), 1);
     let freed = map.try_advance_and_reclaim();
     assert!(freed >= 1);
-    assert!(map.retired_approx() < 10);
+    assert_eq!(map.retired_approx(), 0);
 }
 
 #[test]
