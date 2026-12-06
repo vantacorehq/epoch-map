@@ -118,6 +118,7 @@ impl fmt::Display for MapFull {
 
 struct Slot {
     state: AtomicU64,
+    version: AtomicU64,
     key: AtomicU64,
     value: AtomicU64,
 }
@@ -127,6 +128,7 @@ impl Slot {
     fn new() -> Self {
         Slot {
             state: AtomicU64::new(EMPTY),
+            version: AtomicU64::new(0),
             key: AtomicU64::new(0),
             value: AtomicU64::new(0),
         }
@@ -377,6 +379,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
         slot.key.store(key, Ordering::Relaxed);
         slot.value.store(value, Ordering::Relaxed);
+        slot.version.fetch_add(1, Ordering::Release);
         slot.state.store(OCCUPIED, Ordering::Release);
         self.retired_count.fetch_sub(1, Ordering::Relaxed);
         self.live_count.fetch_add(1, Ordering::Relaxed);
@@ -412,6 +415,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             ).is_ok() {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
+                                slot.version.fetch_add(1, Ordering::Release);
                                 slot.state.store(OCCUPIED, Ordering::Release);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(None);
@@ -430,6 +434,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                     }
                                     let old = slot.value.load(Ordering::Relaxed);
                                     slot.value.store(vw, Ordering::Relaxed);
+                                    slot.version.fetch_add(1, Ordering::Release);
                                     drop(guard);
                                     return Ok(Some(V::from_word(old)));
                                 }
@@ -448,6 +453,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                         continue 'retry;
                                     }
                                     slot.value.store(vw, Ordering::Relaxed);
+                                    slot.version.fetch_add(1, Ordering::Release);
                                     guard.restore = OCCUPIED;
                                     drop(guard);
                                     self.retired_count.fetch_sub(1, Ordering::Relaxed);
@@ -485,25 +491,23 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                     EMPTY => return None,
                     BUSY => core::hint::spin_loop(),
                     OCCUPIED => {
-                        if slot.key.load(Ordering::Relaxed) != kw {
-                            break;
+                        // A versioned snapshot lets readers run concurrently.
+                        // Writers publish a new version before restoring OCCUPIED,
+                        // so key/value from different slot occupants cannot mix.
+                        let version = slot.version.load(Ordering::Acquire);
+                        if slot.state.load(Ordering::Acquire) != OCCUPIED {
+                            continue;
                         }
-                        if slot
-                            .state
-                            .compare_exchange(OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed)
-                            .is_err()
+                        let slot_key = slot.key.load(Ordering::Relaxed);
+                        let value = slot.value.load(Ordering::Relaxed);
+                        if slot.version.load(Ordering::Acquire) != version
+                            || slot.state.load(Ordering::Acquire) != OCCUPIED
                         {
                             continue;
                         }
-                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
-                        // Revalidate after acquiring the slot: a remove/reinsert
-                        // cycle may have changed the key since the first load.
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            let value = V::from_word(slot.value.load(Ordering::Relaxed));
-                            drop(guard);
-                            return Some(value);
+                        if slot_key == kw {
+                            return Some(V::from_word(value));
                         }
-                        drop(guard);
                         break;
                     }
                     _ => {
@@ -590,27 +594,19 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         }
                         BUSY => core::hint::spin_loop(),
                         OCCUPIED => {
-                            if slot.key.load(Ordering::Relaxed) == kw {
-                                if slot
-                                    .state
-                                    .compare_exchange(
-                                        OCCUPIED,
-                                        BUSY,
-                                        Ordering::Acquire,
-                                        Ordering::Relaxed,
-                                    )
-                                    .is_err()
-                                {
-                                    continue;
-                                }
-                                let guard = BusyGuard::new(&slot.state, OCCUPIED);
-                                if slot.key.load(Ordering::Relaxed) == kw {
-                                    let existing = V::from_word(slot.value.load(Ordering::Relaxed));
-                                    drop(guard);
-                                    return Ok(existing);
-                                }
-                                drop(guard);
-                                continue 'retry;
+                            let version = slot.version.load(Ordering::Acquire);
+                            if slot.state.load(Ordering::Acquire) != OCCUPIED {
+                                continue;
+                            }
+                            let slot_key = slot.key.load(Ordering::Relaxed);
+                            let existing = slot.value.load(Ordering::Relaxed);
+                            if slot.version.load(Ordering::Acquire) != version
+                                || slot.state.load(Ordering::Acquire) != OCCUPIED
+                            {
+                                continue;
+                            }
+                            if slot_key == kw {
+                                return Ok(V::from_word(existing));
                             }
                             break;
                         }
@@ -682,6 +678,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         let old = V::from_word(slot.value.load(Ordering::Relaxed));
                         let new = update.take().expect("update closure used once")(old);
                         slot.value.store(new.to_word(), Ordering::Relaxed);
+                        slot.version.fetch_add(1, Ordering::Release);
                         drop(guard);
                         return Some(new);
                     }
@@ -725,6 +722,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         let value = V::from_word(slot.value.load(Ordering::Relaxed));
                         self.retired_count.fetch_add(1, Ordering::Relaxed);
                         self.live_count.fetch_sub(1, Ordering::Relaxed);
+                        slot.version.fetch_add(1, Ordering::Release);
                         drop(guard);
                         return Some(value);
                     }
@@ -773,6 +771,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if predicate.take().expect("predicate used once")(&value) {
                             self.retired_count.fetch_add(1, Ordering::Relaxed);
                             self.live_count.fetch_sub(1, Ordering::Relaxed);
+                            slot.version.fetch_add(1, Ordering::Release);
                             guard.restore = TOMBSTONE;
                             drop(guard);
                             return Some(value);
