@@ -54,6 +54,22 @@ fn full_table_reports_error() {
 }
 
 #[test]
+fn tombstones_are_reused_when_the_table_is_full() {
+    let map = EpochMap::<u64, u64, 8>::new();
+    for key in 0..8u64 {
+        assert_eq!(map.try_insert(key, key * 10), Ok(None));
+    }
+
+    assert_eq!(map.remove(&3), Some(30));
+    assert_eq!(map.retired(), 1);
+    assert_eq!(map.try_insert(100, 1000), Ok(None));
+    assert_eq!(map.get(&100), Some(1000));
+    assert_eq!(map.get(&3), None);
+    assert_eq!(map.len(), 8);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
 fn concurrent_inserts() {
     let map = Arc::new(EpochMap::<u64, u64, 8192>::new());
     let mut handles = vec![];
