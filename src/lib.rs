@@ -166,8 +166,9 @@ struct BusyGuard<'a> {
 impl<'a> BusyGuard<'a> {
     #[inline]
     fn new(slot: &'a Slot, restore: u64) -> Self {
-        // Once BUSY is published, no new reader can pass its state recheck.
-        // Drain readers that pinned the slot before the writer acquired it.
+        // BUSY and reader-count operations are SeqCst: this orders the two
+        // atomics into one handshake. New readers must observe BUSY; readers
+        // that passed the recheck must drain before the writer touches data.
         while slot.readers.load(Ordering::SeqCst) != 0 {
             core::hint::spin_loop();
         }
@@ -361,7 +362,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         == EMPTY
                 {
                     // Release: subsequent probes must observe EMPTY.
-                    slot.state.store(EMPTY, Ordering::Release);
+                    slot.state.store(EMPTY, Ordering::SeqCst);
                     freed += 1;
                     changed = true;
                 }
@@ -392,7 +393,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
         slot.key.store(key, Ordering::Relaxed);
         slot.value.store(value, Ordering::Relaxed);
-        slot.state.store(OCCUPIED, Ordering::Release);
+        slot.state.store(OCCUPIED, Ordering::SeqCst);
         self.retired_count.fetch_sub(1, Ordering::Relaxed);
         self.live_count.fetch_add(1, Ordering::Relaxed);
         true
@@ -427,7 +428,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             ).is_ok() {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
-                                slot.state.store(OCCUPIED, Ordering::Release);
+                                slot.state.store(OCCUPIED, Ordering::SeqCst);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(None);
                             }
@@ -436,7 +437,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         OCCUPIED => {
                             if slot.key.load(Ordering::Relaxed) == kw {
                                 if slot.state.compare_exchange(
-                                    OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                    OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
                                 ).is_ok() {
                                     let guard = BusyGuard::new(slot, OCCUPIED);
                                     if slot.key.load(Ordering::Relaxed) != kw {
@@ -455,7 +456,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         TOMBSTONE => {
                             if slot.key.load(Ordering::Relaxed) == kw {
                                 if slot.state.compare_exchange(
-                                    TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                    TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst
                                 ).is_ok() {
                                     let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
@@ -592,11 +593,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 continue 'retry;
                             }
                             if slot.state.compare_exchange(
-                                EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst
                             ).is_ok() {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
-                                slot.state.store(OCCUPIED, Ordering::Release);
+                                slot.state.store(OCCUPIED, Ordering::SeqCst);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(value);
                             }
@@ -604,7 +605,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         BUSY => core::hint::spin_loop(),
                         OCCUPIED => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                slot.readers.fetch_add(1, Ordering::Acquire);
+                                slot.readers.fetch_add(1, Ordering::SeqCst);
                                 let guard = ReadGuard(&slot.readers);
                                 if slot.state.load(Ordering::Acquire) != OCCUPIED {
                                     drop(guard);
@@ -623,7 +624,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         TOMBSTONE => {
                             if slot.key.load(Ordering::Relaxed) == kw {
                                 if slot.state.compare_exchange(
-                                    TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                    TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst
                                 ).is_ok() {
                                     let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
@@ -681,7 +682,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             break;
                         }
                         if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
                         ).is_err() {
                             continue;
                         }
@@ -724,7 +725,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             break;
                         }
                         if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
                         ).is_err() {
                             continue;
                         }
@@ -775,7 +776,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             break;
                         }
                         if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
                         ).is_err() {
                             continue;
                         }
