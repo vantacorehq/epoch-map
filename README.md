@@ -14,7 +14,8 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 - **Zero runtime dependencies**.
 - Table allocated **once**; hot path does no allocation.
 - Atomic slot ownership for per-key mutation; no OS mutex or heap allocation on the hot path.
-- Quiescent-state reclamation keeps linear-probe chains correct.
+- Reuses tombstones after probing the remainder of a key's chain, avoiding duplicate keys without requiring a global reclaim pass.
+- Quiescent-state reclamation clears tombstones that can safely become empty.
 - Atomic live/retired counters + load-factor helper.
 - Capacity is any power-of-two; `MAX_THREADS = 128`.
 - Designed for the storage layer that sits under payments and ledgers.
@@ -59,8 +60,8 @@ let freed = map.try_advance_and_reclaim();
 ## Semantics & safety
 
 - Slot lifecycle: `EMPTY → BUSY → OCCUPIED → TOMBSTONE → EMPTY`.
-- A slot's key is written only while the slot is owned in `BUSY`. `remove` preserves the key and changes the state to tombstone; re-inserting the same key revives that slot. A different key can reuse the slot only after reclamation.
-- Tombstones of *other* keys are not reused until `try_advance_and_reclaim` runs under full quiescence. Keep load factor well below 1.0.
+- A slot's key is written only while the slot is owned in `BUSY`. `remove` preserves the key and changes the state to tombstone; re-inserting the same key revives that slot. A different key may reuse the first tombstone in its probe sequence only after the rest of that sequence has been searched, ruling out an existing copy of the key. This also works when the table has no empty slots.
+- The reclaimer separately clears tombstones whose next slot is `EMPTY`, but only while all operations and registered batches are quiescent. Keep load factor well below 1.0.
 - Reclamation walks backwards and only frees a tombstone when the next slot is `EMPTY`, preserving probe sequences.
 - Every public lookup and mutation enters an internal operation gate. The reclaimer closes the gate and checks the active-operation count once; if any operation or registered batch is active, it reopens the gate and returns `0` rather than waiting for user code. During the bounded scan, new operations briefly spin. `enter`/`exit` are optional and let callers pin a multi-operation batch against reclamation.
 
