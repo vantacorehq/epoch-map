@@ -635,7 +635,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             if slot.key.load(Ordering::Relaxed) == kw {
                                 slot.readers.fetch_add(1, Ordering::SeqCst);
                                 let guard = ReadGuard(&slot.readers);
-                                // Keep the reader-count/state handshake in the SeqCst order used by writers.
+                                // Match the SeqCst reader-count/state handshake used by writers.
                                 if slot.state.load(Ordering::SeqCst) != OCCUPIED {
                                     drop(guard);
                                     continue;
