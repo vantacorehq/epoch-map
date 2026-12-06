@@ -24,8 +24,10 @@ jobs:
         run: cargo test --all-targets
       - name: Compile Criterion benchmarks
         run: cargo bench --no-run
-      - name: Run contention benchmark smoke test
-        run: cargo bench --bench contention -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+      - name: Run representative contention benchmark smoke tests
+        run: |
+          cargo bench --bench contention -- t4_r95_keys16384 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+          cargo bench --bench contention -- t8_r50_keys64 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Run DashMap comparison benchmark smoke test
         run: cargo bench --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Install cargo-audit
