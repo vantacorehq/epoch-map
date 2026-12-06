@@ -9,6 +9,91 @@ const CAP: usize = 1 << 17; // 131072 slots
 const OPS: usize = 50_000; // load factor ~0.38, the table never fills
 const THREADS: usize = 4;
 
+fn bench_hot_key(c: &mut Criterion) {
+    let mut group = c.benchmark_group("hot_key_contention");
+    let epoch_read = Arc::new(EpochMap::<u64, u64, CAP>::new());
+    epoch_read.insert(0, 0);
+    let dash_read = Arc::new(DashMap::<u64, u64>::with_capacity(CAP));
+    dash_read.insert(0, 0);
+
+    group.bench_function("epoch-map-read", |b| {
+        b.iter(|| {
+            let mut handles = Vec::with_capacity(THREADS);
+            for _ in 0..THREADS {
+                let map = Arc::clone(&epoch_read);
+                handles.push(thread::spawn(move || {
+                    for _ in 0..OPS / THREADS {
+                        black_box(map.get(&0));
+                    }
+                }));
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    });
+
+    group.bench_function("dashmap-read", |b| {
+        b.iter(|| {
+            let mut handles = Vec::with_capacity(THREADS);
+            for _ in 0..THREADS {
+                let map = Arc::clone(&dash_read);
+                handles.push(thread::spawn(move || {
+                    for _ in 0..OPS / THREADS {
+                        black_box(map.get(&0));
+                    }
+                }));
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    });
+
+    let epoch_write = Arc::new(EpochMap::<u64, u64, CAP>::new());
+    epoch_write.insert(0, 0);
+    let dash_write = Arc::new(DashMap::<u64, u64>::with_capacity(CAP));
+    dash_write.insert(0, 0);
+
+    group.bench_function("epoch-map-hot-write", |b| {
+        b.iter(|| {
+            let mut handles = Vec::with_capacity(THREADS);
+            for tid in 0..THREADS {
+                let map = Arc::clone(&epoch_write);
+                handles.push(thread::spawn(move || {
+                    for _ in 0..OPS / THREADS {
+                        map.insert(0, tid as u64);
+                        black_box(map.get(&0));
+                    }
+                }));
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    });
+
+    group.bench_function("dashmap-hot-write", |b| {
+        b.iter(|| {
+            let mut handles = Vec::with_capacity(THREADS);
+            for tid in 0..THREADS {
+                let map = Arc::clone(&dash_write);
+                handles.push(thread::spawn(move || {
+                    for _ in 0..OPS / THREADS {
+                        map.insert(0, tid as u64);
+                        black_box(map.get(&0));
+                    }
+                }));
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    });
+
+    group.finish();
+}
+
 fn bench_concurrent(c: &mut Criterion) {
     let mut group = c.benchmark_group("u64_u64_concurrent");
 
@@ -57,5 +142,5 @@ fn bench_concurrent(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_concurrent);
+criterion_group!(benches, bench_concurrent, bench_hot_key);
 criterion_main!(benches);
