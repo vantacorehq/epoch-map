@@ -26,7 +26,7 @@ Zero-dependency, `no_std` + `alloc` map for workloads where capacity is known up
 |-----------------------------|---------------------------------------------------------------------------|
 | Thread-safety               | Per-slot atomic ownership; conflicting operations may spin on `BUSY`. Not lock-free. |
 | Memory safety               | 100 % safe Rust (`#![forbid(unsafe_code)]`). No data races.              |
-| Linearizability             | Writers acquire per-slot atomic ownership. Readers use a versioned snapshot and retry if a writer changes the slot, so a read cannot combine a key from one occupant with a value from another. Concurrent readers do not take a lock.    |
+| Linearizability             | Readers and writers acquire per-slot atomic ownership before accessing a key/value pair. This prevents a read from combining a key from one occupant with a value from another; accesses to the same slot serialize, while unrelated slots proceed independently.    |
 | Reclamation                 | Global quiescent-state gate; reclamation returns immediately if any operation or registered batch is active.   |
 | Worst-case complexity       | O(N) probe (practically O(1) under moderate load factor).                |
 | Allocation on hot path      | None after construction.                                                  |
