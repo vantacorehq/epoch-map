@@ -10,7 +10,7 @@ use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criteri
 use epoch_map::EpochMap;
 use rand::Rng;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,18 +38,23 @@ fn run_workload(
     let map = Arc::new(Map::new());
     prefill(&map, KEY_SPACE / 2);
 
-    // Exclude map construction and prefill from the measured workload.
-    let started = Instant::now();
+    // Construct workers before starting the timer so thread creation does
+    // not dominate the map-throughput measurement.
     let total_ops = Arc::new(AtomicU64::new(0));
+    let start_barrier = Arc::new(Barrier::new(threads + 1));
+    let finish_barrier = Arc::new(Barrier::new(threads + 1));
     let mut handles = Vec::with_capacity(threads);
 
     for tid in 0..threads {
-        let map = map.clone();
+        let map = Arc::clone(&map);
         let total_ops = Arc::clone(&total_ops);
+        let start_barrier = Arc::clone(&start_barrier);
+        let finish_barrier = Arc::clone(&finish_barrier);
         handles.push(thread::spawn(move || {
             let mut rng = rand::thread_rng();
             let mut latencies = Vec::with_capacity(ops_per_thread as usize);
             map.enter(tid);
+            start_barrier.wait();
 
             for _ in 0..ops_per_thread {
                 let key = rng.gen_range(0..key_space);
@@ -69,16 +74,20 @@ fn run_workload(
 
             map.exit(tid);
             total_ops.fetch_add(ops_per_thread, Ordering::Relaxed);
+            finish_barrier.wait();
             latencies
         }));
     }
+
+    start_barrier.wait();
+    let started = Instant::now();
+    finish_barrier.wait();
+    let elapsed = started.elapsed();
 
     let mut all_latencies = Vec::new();
     for h in handles {
         all_latencies.extend(h.join().unwrap());
     }
-
-    let elapsed = started.elapsed();
 
     // Opportunistic reclaim is maintenance, not part of the measured workload.
     map.enter(0);
