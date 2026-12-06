@@ -166,11 +166,20 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
+struct InsertGuard<'a>(&'a AtomicBool);
+
+impl Drop for InsertGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct EpochMap<K, V, const N: usize> {
     slots: Box<[Slot]>,
     epoch_global: AtomicU64,
     epoch_locals: [AtomicU64; MAX_THREADS],
     reclaiming: AtomicBool,
+    insert_lock: AtomicBool,
     active_ops: AtomicUsize,
     retired_count: AtomicUsize,
     live_count: AtomicUsize,
@@ -214,6 +223,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             epoch_global: AtomicU64::new(1),
             epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
             reclaiming: AtomicBool::new(false),
+            insert_lock: AtomicBool::new(false),
             active_ops: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
             live_count: AtomicUsize::new(0),
@@ -240,6 +250,21 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     #[inline]
     fn start(key: u64) -> usize { (mix(key) as usize) & (N - 1) }
+
+    // Open-addressing insertion must serialize its full probe-and-publish
+    // sequence. Per-slot CAS alone permits two writers to publish the same
+    // key into different tombstone/empty slots after racing probe scans.
+    #[inline]
+    fn begin_insert(&self) -> InsertGuard<'_> {
+        while self
+            .insert_lock
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        InsertGuard(&self.insert_lock)
+    }
 
     /// Publish that this thread is active in the current epoch.
     ///
@@ -388,6 +413,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     pub fn try_insert(&self, key: K, value: V) -> Result<Option<V>, MapFull> {
         let _operation = self.begin_operation();
+        let _insert = self.begin_insert();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
@@ -422,9 +448,14 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
+                                    let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                                    if slot.key.load(Ordering::Relaxed) != kw {
+                                        drop(guard);
+                                        continue 'retry;
+                                    }
                                     let old = slot.value.load(Ordering::Relaxed);
                                     slot.value.store(vw, Ordering::Relaxed);
-                                    drop(BusyGuard::new(&slot.state, OCCUPIED));
+                                    drop(guard);
                                     return Ok(Some(V::from_word(old)));
                                 }
                                 continue;
@@ -473,11 +504,25 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                     EMPTY => return None,
                     BUSY => core::hint::spin_loop(),
                     OCCUPIED => {
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            // Acquire on value: synchronize with the
-                            // Release/AcqRel that wrote it.
-                            return Some(V::from_word(slot.value.load(Ordering::Acquire)));
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            break;
                         }
+                        if slot
+                            .state
+                            .compare_exchange(OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        // Revalidate after acquiring the slot: a remove/reinsert
+                        // cycle may have changed the key since the first load.
+                        if slot.key.load(Ordering::Relaxed) == kw {
+                            let value = V::from_word(slot.value.load(Ordering::Relaxed));
+                            drop(guard);
+                            return Some(value);
+                        }
+                        drop(guard);
                         break;
                     }
                     _ => {
@@ -534,6 +579,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
         let _operation = self.begin_operation();
+        let _insert = self.begin_insert();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
@@ -565,7 +611,26 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         BUSY => core::hint::spin_loop(),
                         OCCUPIED => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                return Ok(V::from_word(slot.value.load(Ordering::Acquire)));
+                                if slot
+                                    .state
+                                    .compare_exchange(
+                                        OCCUPIED,
+                                        BUSY,
+                                        Ordering::Acquire,
+                                        Ordering::Relaxed,
+                                    )
+                                    .is_err()
+                                {
+                                    continue;
+                                }
+                                let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                                if slot.key.load(Ordering::Relaxed) == kw {
+                                    let existing = V::from_word(slot.value.load(Ordering::Relaxed));
+                                    drop(guard);
+                                    return Ok(existing);
+                                }
+                                drop(guard);
+                                continue 'retry;
                             }
                             break;
                         }
@@ -624,6 +689,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             continue;
                         }
                         let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            drop(guard);
+                            continue;
+                        }
                         let old = V::from_word(slot.value.load(Ordering::Relaxed));
                         let new = update.take().expect("update closure used once")(old);
                         slot.value.store(new.to_word(), Ordering::Relaxed);
@@ -663,6 +732,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             continue;
                         }
                         let guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            drop(guard);
+                            continue;
+                        }
                         let value = V::from_word(slot.value.load(Ordering::Relaxed));
                         self.retired_count.fetch_add(1, Ordering::Relaxed);
                         self.live_count.fetch_sub(1, Ordering::Relaxed);
@@ -706,6 +779,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             continue;
                         }
                         let mut guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            drop(guard);
+                            continue;
+                        }
                         let value = V::from_word(slot.value.load(Ordering::Relaxed));
                         if predicate.take().expect("predicate used once")(&value) {
                             self.retired_count.fetch_add(1, Ordering::Relaxed);
