@@ -457,7 +457,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
-                                    let mut guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                                    let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
                                         continue 'retry;
@@ -625,7 +625,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 if slot.state.compare_exchange(
                                     TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
                                 ).is_ok() {
-                                    let mut guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                                    let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
                                         continue 'retry;
@@ -685,7 +685,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         ).is_err() {
                             continue;
                         }
-                        let guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        let guard = BusyGuard::new(slot, OCCUPIED);
                         if slot.key.load(Ordering::Relaxed) != kw {
                             drop(guard);
                             continue;
@@ -728,7 +728,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         ).is_err() {
                             continue;
                         }
-                        let guard = BusyGuard::new(&slot.state, TOMBSTONE);
+                        let guard = BusyGuard::new(slot, TOMBSTONE);
                         if slot.key.load(Ordering::Relaxed) != kw {
                             drop(guard);
                             continue;
@@ -779,7 +779,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         ).is_err() {
                             continue;
                         }
-                        let mut guard = BusyGuard::new(&slot.state, OCCUPIED);
+                        let mut guard = BusyGuard::new(slot, OCCUPIED);
                         if slot.key.load(Ordering::Relaxed) != kw {
                             drop(guard);
                             continue;
