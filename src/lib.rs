@@ -763,13 +763,15 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         use std::panic::{catch_unwind, AssertUnwindSafe};
 
         let map = EpochMap::<u64, u64, 8>::new();
+        map.insert(11, 22);
+        assert_eq!(map.remove(&11), Some(22));
         let result = catch_unwind(AssertUnwindSafe(|| {
             let _guard = map.pin(7);
             panic!("exercise guard drop");
         }));
         assert!(result.is_err());
-        assert_eq!(map.try_advance_and_reclaim(), 0);
         assert_eq!(map.epoch_locals[7].load(Ordering::SeqCst), 0);
+        assert!(map.try_advance_and_reclaim() > 0);
     }
 
 }
