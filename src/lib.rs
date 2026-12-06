@@ -177,6 +177,21 @@ pub struct EpochMap<K, V, const N: usize> {
     _marker: PhantomData<fn() -> (K, V)>,
 }
 
+/// RAII registration for a multi-operation batch.
+///
+/// Dropping the guard marks its thread slot quiescent, including during
+/// unwinding. A thread ID must not be used by two live guards at once.
+pub struct EpochGuard<'a, K, V, const N: usize> {
+    map: &'a EpochMap<K, V, N>,
+    tid: usize,
+}
+
+impl<K: Word, V: Word, const N: usize> Drop for EpochGuard<'_, K, V, N> {
+    fn drop(&mut self) {
+        self.map.exit(self.tid);
+    }
+}
+
 #[inline]
 fn mix(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -255,6 +270,15 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         // SeqCst: the store must be visible to any subsequent reclaimer
         // that loads all local epochs under SeqCst.
         self.epoch_locals[tid].store(0, Ordering::SeqCst);
+    }
+
+    /// Register a multi-operation batch and automatically unregister on drop.
+    ///
+    /// Prefer this guard over manual enter / exit when a batch can return early
+    /// or unwind. The same tid must not be used by overlapping guards.
+    pub fn pin(&self, tid: usize) -> EpochGuard<'_, K, V, N> {
+        self.enter(tid);
+        EpochGuard { map: self, tid }
     }
 
     pub fn epoch(&self) -> u64 {
@@ -733,6 +757,21 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let used = self.len() + self.retired();
         used as f64 / N as f64
     }
+
+    #[test]
+    fn pin_guard_unregisters_during_unwinding() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let map = EpochMap::<u64, u64, 8>::new();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = map.pin(7);
+            panic!("exercise guard drop");
+        }));
+        assert!(result.is_err());
+        assert_eq!(map.try_advance_and_reclaim(), 0);
+        assert_eq!(map.epoch_locals[7].load(Ordering::SeqCst), 0);
+    }
+
 }
 
 #[cfg(test)]
