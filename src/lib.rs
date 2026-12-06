@@ -650,6 +650,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
     }
 
+    /// Update a value while exclusively owning its slot.
+    ///
+    /// The closure runs while the slot is BUSY. It may access unrelated keys,
+    /// but must not re-enter this map for the same key. If it panics, the slot
+    /// is restored to OCCUPIED and the original value remains in place.
     pub fn update<F>(&self, key: &K, f: F) -> Option<V>
     where
         F: FnOnce(V) -> V,
@@ -740,6 +745,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         None
     }
 
+    /// Remove a value only when the predicate accepts it.
+    ///
+    /// The predicate runs while the slot is BUSY and must not re-enter this
+    /// map for the same key. A panic restores the slot without removing it.
     pub fn remove_if<F>(&self, key: &K, pred: F) -> Option<V>
     where
         F: FnOnce(&V) -> bool,
