@@ -81,7 +81,7 @@ cargo bench --bench contention            # high-contention throughput + p99/p99
 
 ## Benchmarks
 
-Performance depends on key distribution, load factor, CPU architecture, and contention. Use the included Criterion benchmarks to measure the target machine; no universal throughput figure is claimed.
+The contention benchmark covers 4/8/16 threads and 95/50% read ratios against both a broad 16K-key space and a 64-key hot set. This separates throughput under diffuse traffic from same-slot contention. Performance still depends on load factor and CPU architecture; no universal throughput figure is claimed.
 
 ## License
 
