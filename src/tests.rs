@@ -299,6 +299,49 @@ fn fully_tombstoned_table_is_reclaimed_and_reusable() {
 }
 
 #[test]
+fn concurrent_insertions_remain_unique_while_earlier_tombstones_recycle() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let first_key = 1u64;
+    let second_key = (2u64..)
+        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .unwrap();
+    map.insert(first_key, 11);
+    let barrier = Arc::new(std::sync::Barrier::new(9));
+    let mut handles = Vec::new();
+
+    for _ in 0..8 {
+        let map = Arc::clone(&map);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            barrier.wait();
+            for _ in 0..5_000 {
+                assert_eq!(map.try_get_or_insert(second_key, 22), Ok(22));
+            }
+        }));
+    }
+
+    let remover = {
+        let map = Arc::clone(&map);
+        let barrier = Arc::clone(&barrier);
+        thread::spawn(move || {
+            barrier.wait();
+            for _ in 0..5_000 {
+                assert_eq!(map.remove(&first_key), Some(11));
+                assert_eq!(map.insert(first_key, 11), None);
+            }
+        })
+    };
+
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    remover.join().unwrap();
+    assert_eq!(map.get(&first_key), Some(11));
+    assert_eq!(map.get(&second_key), Some(22));
+    assert_eq!(map.len(), 2);
+}
+
+#[test]
 fn concurrent_get_or_insert_never_overwrites_the_winner() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     let barrier = Arc::new(std::sync::Barrier::new(8));
