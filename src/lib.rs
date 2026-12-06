@@ -587,6 +587,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             ).is_ok() {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
+                                slot.version.fetch_add(1, Ordering::Release);
                                 slot.state.store(OCCUPIED, Ordering::Release);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(value);
@@ -621,6 +622,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                         continue 'retry;
                                     }
                                     slot.value.store(vw, Ordering::Relaxed);
+                                    slot.version.fetch_add(1, Ordering::Release);
                                     guard.restore = OCCUPIED;
                                     drop(guard);
                                     self.retired_count.fetch_sub(1, Ordering::Relaxed);
