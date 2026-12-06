@@ -182,7 +182,7 @@ pub struct EpochMap<K, V, const N: usize> {
 /// Dropping the guard marks its thread slot quiescent, including during
 /// unwinding. A thread ID must not be used by two live guards at once.
 #[must_use = "dropping the guard marks this thread quiescent"]
-pub struct EpochGuard<'a, K, V, const N: usize> {
+pub struct EpochGuard<'a, K: Word, V: Word, const N: usize> {
     map: &'a EpochMap<K, V, N>,
     tid: usize,
 }
