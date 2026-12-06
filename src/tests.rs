@@ -495,6 +495,23 @@ fn load_factor_and_is_empty() {
 }
 
 #[test]
+fn overlapping_pin_guards_with_the_same_tid_are_rejected() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let map = EpochMap::<u64, u64, 8>::new();
+    let guard = map.pin(7);
+    let duplicate = catch_unwind(AssertUnwindSafe(|| {
+        let _second = map.pin(7);
+    }));
+    assert!(duplicate.is_err());
+    assert_ne!(map.epoch_locals[7].load(Ordering::SeqCst), 0);
+    assert_eq!(map.try_advance_and_reclaim(), 0);
+
+    drop(guard);
+    assert_eq!(map.epoch_locals[7].load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn pin_guard_unregisters_during_unwinding() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
