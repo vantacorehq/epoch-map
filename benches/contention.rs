@@ -109,7 +109,6 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 fn bench_contention(c: &mut Criterion) {
     let mut group = c.benchmark_group("contention");
     group.sample_size(20);
-    group.measurement_time(Duration::from_secs(15));
 
     // (threads, read_pct, key_space). Each thread count/read ratio is
     // measured against both a broad key space and a deliberately hot 64-key set.
