@@ -554,7 +554,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
         let _operation = self.begin_operation();
-        let _insert = self.begin_insert();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
