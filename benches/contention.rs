@@ -36,7 +36,8 @@ fn run_workload(
     key_space: u64,
 ) -> (u64, Vec<Duration>, Duration) {
     let map = Arc::new(Map::new());
-    prefill(&map, KEY_SPACE / 2);
+    // Keep the same 50% initial hit rate for both broad and hot-key sets.
+    prefill(&map, key_space / 2);
 
     // Construct workers before starting the timer so thread creation does
     // not dominate the map-throughput measurement.
