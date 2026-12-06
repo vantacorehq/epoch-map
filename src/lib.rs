@@ -334,8 +334,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// reachable by any probe sequence, but only when every thread is
     /// quiescent. Returns the number of slots freed.
     pub fn try_advance_and_reclaim(&self) -> usize {
-        // AcqRel on the reclaiming flag: exclusive ownership of the reclaim
-        // critical section and synchronizes with the SeqCst loads in enter().
+        // SeqCst on the reclaiming flag: exclusive ownership of the reclaim
+        // critical section and a total order with operation/epoch admission.
         if self
             .reclaiming
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
