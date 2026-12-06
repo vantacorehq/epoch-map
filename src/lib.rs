@@ -154,7 +154,7 @@ struct ReadGuard<'a>(&'a AtomicUsize);
 
 impl Drop for ReadGuard<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Release);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -168,7 +168,7 @@ impl<'a> BusyGuard<'a> {
     fn new(slot: &'a Slot, restore: u64) -> Self {
         // Once BUSY is published, no new reader can pass its state recheck.
         // Drain readers that pinned the slot before the writer acquired it.
-        while slot.readers.load(Ordering::Acquire) != 0 {
+        while slot.readers.load(Ordering::SeqCst) != 0 {
             core::hint::spin_loop();
         }
         Self { slot, restore }
@@ -177,7 +177,7 @@ impl<'a> BusyGuard<'a> {
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.slot.state.store(self.restore, Ordering::Release);
+        self.slot.state.store(self.restore, Ordering::SeqCst);
     }
 }
 
@@ -385,7 +385,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let slot = &self.slots[idx];
         if slot
             .state
-            .compare_exchange(TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed)
+            .compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             return false;
@@ -423,7 +423,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 continue 'retry;
                             }
                             if slot.state.compare_exchange(
-                                EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst
                             ).is_ok() {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
@@ -505,9 +505,9 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         }
                         // Pin a shared read before touching the key/value pair.
                         // If a writer already claimed BUSY, release and retry.
-                        slot.readers.fetch_add(1, Ordering::Acquire);
+                        slot.readers.fetch_add(1, Ordering::SeqCst);
                         let guard = ReadGuard(&slot.readers);
-                        if slot.state.load(Ordering::Acquire) != OCCUPIED {
+                        if slot.state.load(Ordering::SeqCst) != OCCUPIED {
                             drop(guard);
                             continue;
                         }
