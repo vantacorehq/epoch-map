@@ -295,9 +295,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             while self.reclaiming.load(Ordering::SeqCst) {
                 core::hint::spin_loop();
             }
-            // SeqCst load of global epoch + SeqCst store of local epoch:
-            // establishes a total order with the reclaimer’s observation of
-            // all local epochs.
+            // The SeqCst epoch load and registration CAS establish a total
+            // order with the reclaimer's observation of all local epochs.
             let g = self.epoch_global.load(Ordering::SeqCst);
             // Zero is the quiescent sentinel. Keep registration nonzero even
             // if the global epoch eventually wraps around.
