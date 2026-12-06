@@ -255,6 +255,20 @@ fn reads_never_pair_a_reused_slot_key_with_another_values_payload() {
 }
 
 #[test]
+fn panicking_update_restores_the_slot_and_preserves_its_value() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let map = EpochMap::<u64, u64, 64>::new();
+    map.insert(5, 10);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        map.update(&5, |_| panic!("update callback panic"));
+    }));
+    assert!(result.is_err());
+    assert_eq!(map.get(&5), Some(10));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
 fn update_and_remove_if() {
     let map = EpochMap::<u64, u64, 64>::new();
     map.enter(0);
