@@ -166,20 +166,11 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-struct InsertGuard<'a>(&'a AtomicBool);
-
-impl Drop for InsertGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
 pub struct EpochMap<K, V, const N: usize> {
     slots: Box<[Slot]>,
     epoch_global: AtomicU64,
     epoch_locals: [AtomicU64; MAX_THREADS],
     reclaiming: AtomicBool,
-    insert_lock: AtomicBool,
     active_ops: AtomicUsize,
     retired_count: AtomicUsize,
     live_count: AtomicUsize,
@@ -223,7 +214,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             epoch_global: AtomicU64::new(1),
             epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
             reclaiming: AtomicBool::new(false),
-            insert_lock: AtomicBool::new(false),
             active_ops: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
             live_count: AtomicUsize::new(0),
@@ -251,20 +241,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     #[inline]
     fn start(key: u64) -> usize { (mix(key) as usize) & (N - 1) }
 
-    // Open-addressing insertion must serialize its full probe-and-publish
-    // sequence. Per-slot CAS alone permits two writers to publish the same
-    // key into different tombstone/empty slots after racing probe scans.
-    #[inline]
-    fn begin_insert(&self) -> InsertGuard<'_> {
-        while self
-            .insert_lock
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            core::hint::spin_loop();
-        }
-        InsertGuard(&self.insert_lock)
-    }
 
     /// Publish that this thread is active in the current epoch.
     ///
@@ -413,7 +389,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     pub fn try_insert(&self, key: K, value: V) -> Result<Option<V>, MapFull> {
         let _operation = self.begin_operation();
-        let _insert = self.begin_insert();
         let kw = key.to_word();
         let vw = value.to_word();
         let start = Self::start(kw);
