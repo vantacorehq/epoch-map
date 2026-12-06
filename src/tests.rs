@@ -220,7 +220,10 @@ fn reads_never_pair_a_reused_slot_key_with_another_values_payload() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     let first_key = 1u64;
     let second_key = (2u64..)
-        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .find(|key| {
+            EpochMap::<u64, u64, 64>::start(*key)
+                == EpochMap::<u64, u64, 64>::start(first_key)
+        })
         .unwrap();
     map.insert(first_key, 0x1111);
     let stop = Arc::new(AtomicBool::new(false));
