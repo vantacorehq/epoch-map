@@ -32,10 +32,12 @@ fn run_workload(
     threads: usize,
     read_pct: u8,
     ops_per_thread: u64,
-) -> (u64, Vec<Duration>) {
+) -> (u64, Vec<Duration>, Duration) {
     let map = Arc::new(Map::new());
     prefill(&map, KEY_SPACE / 2);
 
+    // Exclude map construction and prefill from the measured workload.
+    let started = Instant::now();
     let total_ops = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::with_capacity(threads);
 
@@ -74,12 +76,14 @@ fn run_workload(
         all_latencies.extend(h.join().unwrap());
     }
 
-    // Opportunistic reclaim
+    let elapsed = started.elapsed();
+
+    // Opportunistic reclaim is maintenance, not part of the measured workload.
     map.enter(0);
     map.exit(0);
     let _ = map.try_advance_and_reclaim();
 
-    (total_ops.load(Ordering::Relaxed), all_latencies)
+    (total_ops.load(Ordering::Relaxed), all_latencies, elapsed)
 }
 
 fn percentile(sorted: &[Duration], p: f64) -> Duration {
@@ -116,9 +120,9 @@ fn bench_contention(c: &mut Criterion) {
             b.iter_custom(|iters| {
                 let mut elapsed = Duration::ZERO;
                 for _ in 0..iters {
-                    let started = Instant::now();
-                    let (ops, mut lats) = run_workload(threads, read_pct, ops_per_thread);
-                    elapsed += started.elapsed();
+                    let (ops, mut lats, workload_elapsed) =
+                        run_workload(threads, read_pct, ops_per_thread);
+                    elapsed += workload_elapsed;
 
                     lats.sort_unstable();
                     let p50 = percentile(&lats, 0.50);
