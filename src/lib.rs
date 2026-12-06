@@ -74,6 +74,7 @@ const TOMBSTONE: u64 = 3;
 
 /// Maximum number of concurrent thread ids for the epoch protocol.
 pub const MAX_THREADS: usize = 128;
+const INSERT_SHARDS: usize = 64;
 
 mod sealed {
     pub trait Sealed {}
@@ -158,6 +159,14 @@ impl Drop for ReadGuard<'_> {
     }
 }
 
+struct InsertGuard<'a>(&'a AtomicBool);
+
+impl Drop for InsertGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 struct BusyGuard<'a> {
     slot: &'a Slot,
     restore: u64,
@@ -187,6 +196,7 @@ pub struct EpochMap<K, V, const N: usize> {
     epoch_global: AtomicU64,
     epoch_locals: [AtomicU64; MAX_THREADS],
     reclaiming: AtomicBool,
+    insert_locks: [AtomicBool; INSERT_SHARDS],
     active_ops: AtomicUsize,
     retired_count: AtomicUsize,
     live_count: AtomicUsize,
@@ -230,6 +240,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             epoch_global: AtomicU64::new(1),
             epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
             reclaiming: AtomicBool::new(false),
+            insert_locks: core::array::from_fn(|_| AtomicBool::new(false)),
             active_ops: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
             live_count: AtomicUsize::new(0),
@@ -256,6 +267,21 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
     #[inline]
     fn start(key: u64) -> usize { (mix(key) as usize) & (N - 1) }
+
+    // Serialize probe-and-publish for keys with the same initial bucket.
+    // This prevents duplicate keys when a concurrent remove creates a
+    // tombstone after another inserter has already passed that slot.
+    #[inline]
+    fn begin_insert(&self, key: u64) -> InsertGuard<'_> {
+        let lock = &self.insert_locks[Self::start(key) % INSERT_SHARDS];
+        while lock
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        InsertGuard(lock)
+    }
 
 
     /// Publish that this thread is active in the current epoch.
@@ -406,6 +432,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     pub fn try_insert(&self, key: K, value: V) -> Result<Option<V>, MapFull> {
         let _operation = self.begin_operation();
         let kw = key.to_word();
+        let _insert = self.begin_insert(kw);
         let vw = value.to_word();
         let start = Self::start(kw);
 
@@ -575,6 +602,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     fn try_insert_if_absent(&self, key: K, value: V) -> Result<V, MapFull> {
         let _operation = self.begin_operation();
         let kw = key.to_word();
+        let _insert = self.begin_insert(kw);
         let vw = value.to_word();
         let start = Self::start(kw);
 
