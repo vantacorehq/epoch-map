@@ -453,3 +453,46 @@ fn pin_guard_unregisters_during_unwinding() {
     assert_eq!(map.epoch_locals[7].load(Ordering::SeqCst), 0);
     assert!(map.try_advance_and_reclaim() > 0);
 }
+
+
+#[test]
+fn get_or_insert_never_reads_a_reused_colliding_slots_value() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let first_key = 1u64;
+    let second_key = (2u64..)
+        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .unwrap();
+    map.insert(first_key, 0x1111);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let wrong_value_seen = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let map = Arc::clone(&map);
+        let stop = Arc::clone(&stop);
+        let wrong_value_seen = Arc::clone(&wrong_value_seen);
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match map.try_get_or_insert(first_key, 0x3333) {
+                    Ok(0x1111 | 0x3333) => {}
+                    Ok(_) | Err(_) => {
+                        wrong_value_seen.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+        })
+    };
+
+    for _ in 0..20_000 {
+        let _ = map.remove(&first_key);
+        let _ = map.insert(second_key, 0x2222);
+        let _ = map.remove(&second_key);
+        let _ = map.insert(first_key, 0x1111);
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    reader.join().unwrap();
+    assert!(!wrong_value_seen.load(Ordering::Relaxed));
+    let _ = map.insert(first_key, 0x1111);
+    assert_eq!(map.get(&first_key), Some(0x1111));
+}
