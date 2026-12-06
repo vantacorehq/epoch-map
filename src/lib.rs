@@ -299,11 +299,20 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             // establishes a total order with the reclaimer’s observation of
             // all local epochs.
             let g = self.epoch_global.load(Ordering::SeqCst);
-            self.epoch_locals[tid].store(g, Ordering::SeqCst);
+            // Zero is the quiescent sentinel. Keep registration nonzero even
+            // if the global epoch eventually wraps around.
+            let marker = g.max(1);
+            if self.epoch_locals[tid]
+                .compare_exchange(0, marker, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                panic!("thread id is already registered by a live batch");
+            }
             if !self.reclaiming.load(Ordering::SeqCst) {
                 return;
             }
-            // Lost the race with a reclaimer; clear and retry.
+            // Lost the race with a reclaimer; clear and retry. The CAS above
+            // also prevents a second guard from being silently overwritten.
             self.epoch_locals[tid].store(0, Ordering::SeqCst);
         }
     }
