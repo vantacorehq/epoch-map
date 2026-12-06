@@ -10,7 +10,7 @@
 //! - **100% safe Rust**, `no_std` + `alloc` (optional `std` feature for convenience).
 //! - Zero runtime dependencies.
 //! - Table allocated **once** in `new()`; no further allocations on the hot path.
-//! - Shared per-slot reader pins; exclusive BUSY ownership for mutations, without an OS mutex.
+//! - Shared per-slot reader pins, exclusive BUSY writers, and sharded insertion gates.
 //! - Keys & values are machine words (implement [`Word`]).
 //! - Open addressing + linear probing, power-of-two capacity.
 //! - Quiescent-state reclamation of tombstones keeps probe chains correct.
