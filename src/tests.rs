@@ -346,6 +346,59 @@ fn concurrent_insertions_remain_unique_while_earlier_tombstones_recycle() {
 }
 
 #[test]
+fn colliding_key_churn_remains_correct_with_background_reclamation() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let first_key = 17u64;
+    let start = EpochMap::<u64, u64, 64>::start(first_key);
+    let keys: Vec<u64> = (first_key..)
+        .filter(|key| EpochMap::<u64, u64, 64>::start(*key) == start)
+        .take(4)
+        .collect();
+    assert_eq!(keys.len(), 4);
+
+    for &key in &keys {
+        assert_eq!(map.insert(key, key * 10), None);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let reclaimer = {
+        let map = Arc::clone(&map);
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = map.try_advance_and_reclaim();
+                thread::yield_now();
+            }
+        })
+    };
+
+    let barrier = Arc::new(std::sync::Barrier::new(keys.len()));
+    let mut workers = Vec::new();
+    for key in keys.iter().copied() {
+        let map = Arc::clone(&map);
+        let barrier = Arc::clone(&barrier);
+        workers.push(thread::spawn(move || {
+            barrier.wait();
+            for _ in 0..10_000 {
+                assert_eq!(map.remove(&key), Some(key * 10));
+                assert_eq!(map.insert(key, key * 10), None);
+            }
+        }));
+    }
+
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    stop.store(true, Ordering::Relaxed);
+    reclaimer.join().unwrap();
+
+    for &key in &keys {
+        assert_eq!(map.get(&key), Some(key * 10));
+    }
+    assert_eq!(map.len(), keys.len());
+}
+
+#[test]
 fn concurrent_get_or_insert_never_overwrites_the_winner() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     let barrier = Arc::new(std::sync::Barrier::new(8));
