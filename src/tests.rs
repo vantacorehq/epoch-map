@@ -216,6 +216,45 @@ fn get_or_insert_and_contains() {
 }
 
 #[test]
+fn reads_never_pair_a_reused_slot_key_with_another_values_payload() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let first_key = 1u64;
+    let second_key = (2u64..)
+        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .unwrap();
+    map.insert(first_key, 0x1111);
+    let stop = Arc::new(AtomicBool::new(false));
+    let wrong_value_seen = Arc::new(AtomicBool::new(false));
+
+    let reader = {
+        let map = Arc::clone(&map);
+        let stop = Arc::clone(&stop);
+        let wrong_value_seen = Arc::clone(&wrong_value_seen);
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                if let Some(value) = map.get(&first_key) {
+                    if value != 0x1111 {
+                        wrong_value_seen.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+        })
+    };
+
+    for _ in 0..50_000 {
+        assert_eq!(map.remove(&first_key), Some(0x1111));
+        assert_eq!(map.insert(second_key, 0x2222), None);
+        assert_eq!(map.remove(&second_key), Some(0x2222));
+        assert_eq!(map.insert(first_key, 0x1111), None);
+    }
+    stop.store(true, Ordering::Relaxed);
+    reader.join().unwrap();
+    assert!(!wrong_value_seen.load(Ordering::Relaxed));
+    assert_eq!(map.get(&first_key), Some(0x1111));
+}
+
+#[test]
 fn update_and_remove_if() {
     let map = EpochMap::<u64, u64, 64>::new();
     map.enter(0);
