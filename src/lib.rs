@@ -340,6 +340,23 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         freed
     }
 
+    fn occupy_tombstone(&self, idx: usize, key: u64, value: u64) -> bool {
+        let slot = &self.slots[idx];
+        if slot
+            .state
+            .compare_exchange(TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return false;
+        }
+        slot.key.store(key, Ordering::Relaxed);
+        slot.value.store(value, Ordering::Relaxed);
+        slot.state.store(OCCUPIED, Ordering::Release);
+        self.retired_count.fetch_sub(1, Ordering::Relaxed);
+        self.live_count.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
     pub fn insert(&self, key: K, value: V) -> Option<V> {
         self.try_insert(key, value).expect("EpochMap is full")
     }
@@ -350,76 +367,73 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let vw = value.to_word();
         let start = Self::start(kw);
 
-        for probe in 0..N {
-            let idx = (start + probe) & (N - 1);
-            let slot = &self.slots[idx];
-            loop {
-                // Acquire: observe the most recent state transition.
-                match slot.state.load(Ordering::Acquire) {
-                    EMPTY => {
-                        // Acquire success / Relaxed failure: on success we
-                        // become the sole owner of the slot; the subsequent
-                        // Release store of OCCUPIED publishes key+value.
-                        if slot
-                            .state
-                            .compare_exchange(EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed)
-                            .is_ok()
-                        {
-                            // Relaxed: the later Release on state is the
-                            // publication barrier for key and value.
-                            slot.key.store(kw, Ordering::Relaxed);
-                            slot.value.store(vw, Ordering::Relaxed);
-                            // Release: synchronizes-with any Acquire load
-                            // that sees OCCUPIED.
-                            slot.state.store(OCCUPIED, Ordering::Release);
-                            self.live_count.fetch_add(1, Ordering::Relaxed);
-                            return Ok(None);
-                        }
-                    }
-                    BUSY => core::hint::spin_loop(),
-                    OCCUPIED => {
-                        // Relaxed: key is immutable after the initial
-                        // Release that published OCCUPIED.
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            if slot.state.compare_exchange(
-                                OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
-                            ).is_ok() {
-                                let old = slot.value.load(Ordering::Relaxed);
-                                slot.value.store(vw, Ordering::Relaxed);
-                                drop(BusyGuard::new(&slot.state, OCCUPIED));
-                                return Ok(Some(V::from_word(old)));
+        'retry: loop {
+            let mut first_tombstone = None;
+            for probe in 0..N {
+                let idx = (start + probe) & (N - 1);
+                let slot = &self.slots[idx];
+                loop {
+                    match slot.state.load(Ordering::Acquire) {
+                        EMPTY => {
+                            if let Some(tombstone) = first_tombstone {
+                                if self.occupy_tombstone(tombstone, kw, vw) {
+                                    return Ok(None);
+                                }
+                                continue 'retry;
                             }
-                            continue;
-                        }
-                        break;
-                    }
-                    _ => {
-                        // TOMBSTONE (or any other non-EMPTY/BUSY/OCCUPIED)
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            if slot
-                                .state
-                                .compare_exchange(
-                                    TOMBSTONE,
-                                    BUSY,
-                                    Ordering::Acquire,
-                                    Ordering::Relaxed,
-                                )
-                                .is_ok()
-                            {
+                            if slot.state.compare_exchange(
+                                EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
+                            ).is_ok() {
+                                slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
                                 slot.state.store(OCCUPIED, Ordering::Release);
-                                self.retired_count.fetch_sub(1, Ordering::Relaxed);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(None);
                             }
-                            continue;
                         }
-                        break;
+                        BUSY => core::hint::spin_loop(),
+                        OCCUPIED => {
+                            if slot.key.load(Ordering::Relaxed) == kw {
+                                if slot.state.compare_exchange(
+                                    OCCUPIED, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                ).is_ok() {
+                                    let old = slot.value.load(Ordering::Relaxed);
+                                    slot.value.store(vw, Ordering::Relaxed);
+                                    drop(BusyGuard::new(&slot.state, OCCUPIED));
+                                    return Ok(Some(V::from_word(old)));
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        TOMBSTONE => {
+                            if slot.key.load(Ordering::Relaxed) == kw {
+                                if slot.state.compare_exchange(
+                                    TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                ).is_ok() {
+                                    slot.value.store(vw, Ordering::Relaxed);
+                                    slot.state.store(OCCUPIED, Ordering::Release);
+                                    self.retired_count.fetch_sub(1, Ordering::Relaxed);
+                                    self.live_count.fetch_add(1, Ordering::Relaxed);
+                                    return Ok(None);
+                                }
+                                continue;
+                            }
+                            first_tombstone.get_or_insert(idx);
+                            break;
+                        }
+                        _ => unreachable!("invalid slot state"),
                     }
                 }
             }
+            if let Some(tombstone) = first_tombstone {
+                if self.occupy_tombstone(tombstone, kw, vw) {
+                    return Ok(None);
+                }
+                continue 'retry;
+            }
+            return Err(MapFull);
         }
-        Err(MapFull)
     }
 
     pub fn get(&self, key: &K) -> Option<V> {
@@ -499,48 +513,65 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let vw = value.to_word();
         let start = Self::start(kw);
 
-        for probe in 0..N {
-            let idx = (start + probe) & (N - 1);
-            let slot = &self.slots[idx];
-            loop {
-                match slot.state.load(Ordering::Acquire) {
-                    EMPTY => {
-                        if slot.state.compare_exchange(
-                            EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
-                        ).is_ok() {
-                            slot.key.store(kw, Ordering::Relaxed);
-                            slot.value.store(vw, Ordering::Relaxed);
-                            slot.state.store(OCCUPIED, Ordering::Release);
-                            self.live_count.fetch_add(1, Ordering::Relaxed);
-                            return Ok(value);
-                        }
-                    }
-                    BUSY => core::hint::spin_loop(),
-                    OCCUPIED => {
-                        if slot.key.load(Ordering::Relaxed) == kw {
-                            return Ok(V::from_word(slot.value.load(Ordering::Acquire)));
-                        }
-                        break;
-                    }
-                    _ => {
-                        if slot.key.load(Ordering::Relaxed) == kw {
+        'retry: loop {
+            let mut first_tombstone = None;
+            for probe in 0..N {
+                let idx = (start + probe) & (N - 1);
+                let slot = &self.slots[idx];
+                loop {
+                    match slot.state.load(Ordering::Acquire) {
+                        EMPTY => {
+                            if let Some(tombstone) = first_tombstone {
+                                if self.occupy_tombstone(tombstone, kw, vw) {
+                                    return Ok(value);
+                                }
+                                continue 'retry;
+                            }
                             if slot.state.compare_exchange(
-                                TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                EMPTY, BUSY, Ordering::Acquire, Ordering::Relaxed
                             ).is_ok() {
+                                slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
                                 slot.state.store(OCCUPIED, Ordering::Release);
-                                self.retired_count.fetch_sub(1, Ordering::Relaxed);
                                 self.live_count.fetch_add(1, Ordering::Relaxed);
                                 return Ok(value);
                             }
-                            continue;
                         }
-                        break;
+                        BUSY => core::hint::spin_loop(),
+                        OCCUPIED => {
+                            if slot.key.load(Ordering::Relaxed) == kw {
+                                return Ok(V::from_word(slot.value.load(Ordering::Acquire)));
+                            }
+                            break;
+                        }
+                        TOMBSTONE => {
+                            if slot.key.load(Ordering::Relaxed) == kw {
+                                if slot.state.compare_exchange(
+                                    TOMBSTONE, BUSY, Ordering::Acquire, Ordering::Relaxed
+                                ).is_ok() {
+                                    slot.value.store(vw, Ordering::Relaxed);
+                                    slot.state.store(OCCUPIED, Ordering::Release);
+                                    self.retired_count.fetch_sub(1, Ordering::Relaxed);
+                                    self.live_count.fetch_add(1, Ordering::Relaxed);
+                                    return Ok(value);
+                                }
+                                continue;
+                            }
+                            first_tombstone.get_or_insert(idx);
+                            break;
+                        }
+                        _ => unreachable!("invalid slot state"),
                     }
                 }
             }
+            if let Some(tombstone) = first_tombstone {
+                if self.occupy_tombstone(tombstone, kw, vw) {
+                    return Ok(value);
+                }
+                continue 'retry;
+            }
+            return Err(MapFull);
         }
-        Err(MapFull)
     }
 
     pub fn update<F>(&self, key: &K, f: F) -> Option<V>
