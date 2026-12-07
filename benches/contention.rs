@@ -129,10 +129,7 @@ fn bench_contention(c: &mut Criterion) {
 
     for &(threads, read_pct, key_space) in &configs {
         let ops_per_thread = 50_000u64;
-        let id = BenchmarkId::new(
-            format!("t{}_r{}_keys{}", threads, read_pct, key_space),
-            "",
-        );
+        let id = BenchmarkId::new(format!("t{}_r{}_keys{}", threads, read_pct, key_space), "");
 
         group.throughput(Throughput::Elements(threads as u64 * ops_per_thread));
         group.bench_function(id, |b| {
