@@ -54,6 +54,44 @@ fn full_table_reports_error() {
 }
 
 #[test]
+fn reclamation_preserves_wrapped_probe_chains() {
+    let map = EpochMap::<u64, u64, 8>::new();
+    let start = 6usize;
+    let keys: Vec<u64> = (0u64..)
+        .filter(|key| EpochMap::<u64, u64, 8>::start(*key) == start)
+        .take(4)
+        .collect();
+    assert_eq!(keys.len(), 4);
+
+    // These colliding keys occupy slots 6, 7, 0, 1 across the table boundary.
+    for &key in &keys {
+        assert_eq!(map.try_insert(key, key + 100), Ok(None));
+    }
+
+    assert_eq!(map.remove(&keys[1]), Some(keys[1] + 100));
+    // Slot 7 cannot become EMPTY while slot 0 is occupied: that would break
+    // the lookup chain for keys that wrapped from slot 7 to slot 0.
+    assert_eq!(map.try_advance_and_reclaim(), 0);
+    assert_eq!(map.get(&keys[2]), Some(keys[2] + 100));
+    assert_eq!(map.get(&keys[3]), Some(keys[3] + 100));
+
+    // The tail at slot 1 is safe to reclaim because slot 2 is EMPTY.
+    assert_eq!(map.remove(&keys[3]), Some(keys[3] + 100));
+    assert_eq!(map.try_advance_and_reclaim(), 1);
+    assert_eq!(map.get(&keys[2]), Some(keys[2] + 100));
+
+    // Once slot 0 is removed, the empty slot cascades backwards through
+    // slot 7, allowing the previously retained tombstone to be reclaimed.
+    assert_eq!(map.remove(&keys[2]), Some(keys[2] + 100));
+    assert_eq!(map.try_advance_and_reclaim(), 2);
+    assert_eq!(map.get(&keys[0]), Some(keys[0] + 100));
+    assert_eq!(map.get(&keys[1]), None);
+    assert_eq!(map.get(&keys[2]), None);
+    assert_eq!(map.get(&keys[3]), None);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
 fn tombstones_are_reused_when_the_table_is_full() {
     let map = EpochMap::<u64, u64, 8>::new();
     for key in 0..8u64 {
