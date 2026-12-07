@@ -310,6 +310,32 @@ fn panicking_update_restores_the_slot_and_preserves_its_value() {
 }
 
 #[test]
+fn panicking_remove_if_restores_the_slot_and_counters() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let map = EpochMap::<u64, u64, 64>::new();
+    map.insert(9, 90);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        map.remove_if(&9, |_| panic!("remove predicate panic"));
+    }));
+    assert!(result.is_err());
+    assert_eq!(map.get(&9), Some(90));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 0);
+    assert_eq!(map.remove(&9), Some(90));
+}
+
+#[test]
+fn rejected_remove_if_keeps_the_value_and_does_not_retire_the_slot() {
+    let map = EpochMap::<u64, u64, 64>::new();
+    map.insert(9, 90);
+    assert_eq!(map.remove_if(&9, |_| false), None);
+    assert_eq!(map.get(&9), Some(90));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
 fn update_and_remove_if() {
     let map = EpochMap::<u64, u64, 64>::new();
     map.enter(0);
