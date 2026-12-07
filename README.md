@@ -54,6 +54,10 @@ Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when a full 
 - `pin(tid)` is an RAII batch registration. Each overlapping batch must use a distinct id below `MAX_THREADS`; duplicate active ids panic. Dropping the guard releases registration during normal return or unwinding.
 - Manual `enter` / `exit` registration is available for callers that manage the lifecycle themselves.
 
+## Whole-table reset
+
+`try_clear()` provides a non-blocking full reset for cache flushes and generation changes. It returns `Err(MapBusy)` while any map operation or explicit epoch batch is active. Once quiescent, it clears slot state and both counters without reallocating the table; the map can be populated again immediately.
+
 ## Capacity and complexity
 
 - Capacity is a power of two; `MAX_THREADS = 128`.
