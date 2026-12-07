@@ -1,11 +1,11 @@
 extern crate std;
 
-use std::vec;
-use std::vec::Vec;
 use super::{EpochMap, MapBusy, MapFull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::vec;
+use std::vec::Vec;
 
 #[test]
 fn basic_insert_get_remove() {
@@ -262,8 +262,7 @@ fn reads_never_pair_a_reused_slot_key_with_another_values_payload() {
     let first_key = 1u64;
     let second_key = (2u64..)
         .find(|key| {
-            EpochMap::<u64, u64, 64>::start(*key)
-                == EpochMap::<u64, u64, 64>::start(first_key)
+            EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key)
         })
         .unwrap();
     map.insert(first_key, 0x1111);
@@ -375,7 +374,6 @@ fn update_and_remove_if() {
     map.exit(0);
 }
 
-
 #[test]
 fn fully_tombstoned_table_is_reclaimed_and_reusable() {
     let map = EpochMap::<u64, u64, 8>::new();
@@ -398,7 +396,9 @@ fn concurrent_insertions_remain_unique_while_earlier_tombstones_recycle() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     let first_key = 1u64;
     let second_key = (2u64..)
-        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .find(|key| {
+            EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key)
+        })
         .unwrap();
     map.insert(first_key, 11);
     let barrier = Arc::new(std::sync::Barrier::new(9));
@@ -503,7 +503,10 @@ fn concurrent_get_or_insert_never_overwrites_the_winner() {
             map.get_or_insert(7, tid + 100)
         }));
     }
-    let results: Vec<u64> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+    let results: Vec<u64> = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
     assert!(results.iter().all(|value| *value == results[0]));
     assert_eq!(map.get(&7), Some(results[0]));
     assert_eq!(map.len(), 1);
@@ -543,9 +546,21 @@ fn fallible_get_or_insert_reports_full_table() {
     assert_eq!(map.try_get_or_insert(2, 99), Ok(2));
     assert_eq!(map.try_get_or_insert(9, 99), Err(MapFull));
     let mut called = false;
-    assert_eq!(map.try_get_or_insert_with(1, || { called = true; 88 }), Ok(1));
+    assert_eq!(
+        map.try_get_or_insert_with(1, || {
+            called = true;
+            88
+        }),
+        Ok(1)
+    );
     assert!(!called);
-    assert_eq!(map.try_get_or_insert_with(10, || { called = true; 88 }), Err(MapFull));
+    assert_eq!(
+        map.try_get_or_insert_with(10, || {
+            called = true;
+            88
+        }),
+        Err(MapFull)
+    );
     assert!(called);
 }
 #[test]
@@ -619,13 +634,14 @@ fn pin_guard_unregisters_during_unwinding() {
     assert!(map.try_advance_and_reclaim() > 0);
 }
 
-
 #[test]
 fn get_or_insert_never_reads_a_reused_colliding_slots_value() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     let first_key = 1u64;
     let second_key = (2u64..)
-        .find(|key| EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key))
+        .find(|key| {
+            EpochMap::<u64, u64, 64>::start(*key) == EpochMap::<u64, u64, 64>::start(first_key)
+        })
         .unwrap();
     map.insert(first_key, 0x1111);
 
