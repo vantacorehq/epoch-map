@@ -1,4 +1,7 @@
+extern crate std;
+
 use std::vec;
+use std::vec::Vec;
 use super::{EpochMap, MapBusy, MapFull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
