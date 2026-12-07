@@ -42,3 +42,5 @@ jobs:
           cargo audit --deny warnings
       - name: Verify no-default-features build
         run: cargo check --no-default-features --lib
+      - name: Test no-default-features build
+        run: cargo test --no-default-features --lib
