@@ -71,7 +71,6 @@ const BUSY: u64 = 1;
 const OCCUPIED: u64 = 2;
 const TOMBSTONE: u64 = 3;
 
-
 /// Maximum number of concurrent thread ids for the epoch protocol.
 pub const MAX_THREADS: usize = 128;
 const INSERT_SHARDS: usize = 64;
@@ -89,7 +88,7 @@ pub trait Word: sealed::Sealed + Copy + Eq + Send + Sync {
 }
 
 macro_rules! impl_word {
-    ($($t:ty),*) => {$( 
+    ($($t:ty),*) => {$(
         impl sealed::Sealed for $t {}
         impl Word for $t {
             #[inline] fn to_word(self) -> u64 { self as u64 }
@@ -102,9 +101,13 @@ impl_word!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 impl sealed::Sealed for bool {}
 impl Word for bool {
     #[inline]
-    fn to_word(self) -> u64 { self as u64 }
+    fn to_word(self) -> u64 {
+        self as u64
+    }
     #[inline]
-    fn from_word(w: u64) -> Self { w != 0 }
+    fn from_word(w: u64) -> Self {
+        w != 0
+    }
 }
 
 /// Returned when the table has no free slot for a new key.
@@ -237,13 +240,18 @@ fn mix(mut x: u64) -> u64 {
 }
 
 impl<K: Word, V: Word, const N: usize> Default for EpochMap<K, V, N> {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Creates an empty map. Panics if `N` is not a power of two.
     pub fn new() -> Self {
-        assert!(N.is_power_of_two() && N > 0, "capacity must be a power of two");
+        assert!(
+            N.is_power_of_two() && N > 0,
+            "capacity must be a power of two"
+        );
         let slots: Box<[Slot]> = (0..N).map(|_| Slot::new()).collect();
         Self {
             slots,
@@ -258,7 +266,9 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
     }
 
-    pub const fn capacity(&self) -> usize { N }
+    pub const fn capacity(&self) -> usize {
+        N
+    }
 
     /// Enter an operation critical section that excludes tombstone reclamation.
     #[inline]
@@ -269,14 +279,18 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             }
             self.active_ops.fetch_add(1, Ordering::SeqCst);
             if !self.reclaiming.load(Ordering::SeqCst) {
-                return OperationGuard { active: &self.active_ops };
+                return OperationGuard {
+                    active: &self.active_ops,
+                };
             }
             self.active_ops.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
     #[inline]
-    fn start(key: u64) -> usize { (mix(key) as usize) & (N - 1) }
+    fn start(key: u64) -> usize {
+        (mix(key) as usize) & (N - 1)
+    }
 
     // Serialize probe-and-publish for keys with the same initial bucket.
     // This prevents duplicate keys when a concurrent remove creates a
@@ -292,7 +306,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
         InsertGuard(lock)
     }
-
 
     /// Publish that this thread is active in the current epoch.
     ///
@@ -390,9 +403,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         });
         if no_live_slots {
             for slot in &self.slots {
-                if slot.state.compare_exchange(
-                    TOMBSTONE, EMPTY, Ordering::AcqRel, Ordering::Relaxed
-                ).is_ok() {
+                if slot
+                    .state
+                    .compare_exchange(TOMBSTONE, EMPTY, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                {
                     freed += 1;
                 }
             }
@@ -404,10 +419,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                 // Acquire on state: see the Release that published TOMBSTONE
                 // (or EMPTY) from a concurrent remove / previous reclaim.
                 if slot.state.load(Ordering::Acquire) == TOMBSTONE
-                    && self.slots[(i + 1) & (N - 1)]
-                        .state
-                        .load(Ordering::Acquire)
-                        == EMPTY
+                    && self.slots[(i + 1) & (N - 1)].state.load(Ordering::Acquire) == EMPTY
                 {
                     // Release: subsequent probes must observe EMPTY.
                     slot.state.store(EMPTY, Ordering::SeqCst);
@@ -510,9 +522,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 }
                                 continue 'retry;
                             }
-                            if slot.state.compare_exchange(
-                                EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                            ).is_ok() {
+                            if slot
+                                .state
+                                .compare_exchange(EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                                .is_ok()
+                            {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
                                 slot.state.store(OCCUPIED, Ordering::SeqCst);
@@ -523,9 +537,16 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         BUSY => core::hint::spin_loop(),
                         OCCUPIED => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                if slot.state.compare_exchange(
-                                    OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                                ).is_ok() {
+                                if slot
+                                    .state
+                                    .compare_exchange(
+                                        OCCUPIED,
+                                        BUSY,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    )
+                                    .is_ok()
+                                {
                                     let guard = BusyGuard::new(slot, OCCUPIED);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
@@ -542,9 +563,16 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         }
                         TOMBSTONE => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                if slot.state.compare_exchange(
-                                    TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                                ).is_ok() {
+                                if slot
+                                    .state
+                                    .compare_exchange(
+                                        TOMBSTONE,
+                                        BUSY,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    )
+                                    .is_ok()
+                                {
                                     let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
@@ -627,7 +655,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Return the existing value or insert the supplied value without replacing a
     /// value concurrently inserted by another thread. Panics if the table is full.
     pub fn get_or_insert(&self, key: K, value: V) -> V {
-        self.try_get_or_insert(key, value).expect("EpochMap is full")
+        self.try_get_or_insert(key, value)
+            .expect("EpochMap is full")
     }
 
     /// Fallible form of [`get_or_insert`](Self::get_or_insert).
@@ -645,7 +674,8 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     where
         F: FnOnce() -> V,
     {
-        self.try_get_or_insert_with(key, f).expect("EpochMap is full")
+        self.try_get_or_insert_with(key, f)
+            .expect("EpochMap is full")
     }
 
     /// Fallible form of [`get_or_insert_with`](Self::get_or_insert_with).
@@ -680,9 +710,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                                 }
                                 continue 'retry;
                             }
-                            if slot.state.compare_exchange(
-                                EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                            ).is_ok() {
+                            if slot
+                                .state
+                                .compare_exchange(EMPTY, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                                .is_ok()
+                            {
                                 slot.key.store(kw, Ordering::Relaxed);
                                 slot.value.store(vw, Ordering::Relaxed);
                                 slot.state.store(OCCUPIED, Ordering::SeqCst);
@@ -712,9 +744,16 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         }
                         TOMBSTONE => {
                             if slot.key.load(Ordering::Relaxed) == kw {
-                                if slot.state.compare_exchange(
-                                    TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                                ).is_ok() {
+                                if slot
+                                    .state
+                                    .compare_exchange(
+                                        TOMBSTONE,
+                                        BUSY,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    )
+                                    .is_ok()
+                                {
                                     let mut guard = BusyGuard::new(slot, TOMBSTONE);
                                     if slot.key.load(Ordering::Relaxed) != kw {
                                         drop(guard);
@@ -770,9 +809,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                        ).is_err() {
+                        if slot
+                            .state
+                            .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
                             continue;
                         }
                         let guard = BusyGuard::new(slot, OCCUPIED);
@@ -813,9 +854,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                        ).is_err() {
+                        if slot
+                            .state
+                            .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
                             continue;
                         }
                         let guard = BusyGuard::new(slot, TOMBSTONE);
@@ -864,9 +907,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        if slot.state.compare_exchange(
-                            OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst
-                        ).is_err() {
+                        if slot
+                            .state
+                            .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
                             continue;
                         }
                         let mut guard = BusyGuard::new(slot, OCCUPIED);
@@ -926,7 +971,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let used = self.len() + self.retired();
         used as f64 / N as f64
     }
-
 }
 
 #[cfg(test)]
