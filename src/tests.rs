@@ -310,6 +310,31 @@ fn panicking_update_restores_the_slot_and_preserves_its_value() {
 }
 
 #[test]
+fn try_clear_rejects_pinned_batches_then_resets_and_reuses_the_table() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    map.insert(1, 10);
+    map.insert(2, 20);
+    assert_eq!(map.remove(&2), Some(20));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 1);
+
+    let guard = map.pin(7);
+    assert_eq!(map.try_clear(), Err(MapBusy));
+    assert_eq!(map.get(&1), Some(10));
+    drop(guard);
+
+    map.try_clear().unwrap();
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.retired(), 0);
+    assert!(map.is_empty());
+    assert_eq!(map.get(&1), None);
+
+    assert_eq!(map.insert(1, 99), None);
+    assert_eq!(map.get(&1), Some(99));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
 fn panicking_remove_if_restores_the_slot_and_counters() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
