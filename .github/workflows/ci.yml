@@ -30,6 +30,8 @@ jobs:
         run: cargo test --all-targets
       - name: Test optimized release profile
         run: cargo test --release --all-targets
+      - name: Test documentation examples
+        run: cargo test --doc
       - name: Compile Criterion benchmarks
         run: cargo bench --no-run
       - name: Run representative contention benchmark smoke tests
