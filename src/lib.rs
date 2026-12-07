@@ -111,6 +111,16 @@ impl Word for bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapFull;
 
+/// Returned when a whole-table operation cannot acquire a quiescent map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapBusy;
+
+impl fmt::Display for MapBusy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EpochMap has active operations or pinned batches")
+    }
+}
+
 impl fmt::Display for MapFull {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("EpochMap is full")
@@ -418,6 +428,44 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         self.epoch_global.fetch_add(1, Ordering::AcqRel);
         self.reclaiming.store(false, Ordering::Release);
         freed
+    }
+
+    /// Clear every slot when the map is fully quiescent.
+    ///
+    /// This is a non-blocking whole-table operation: it returns an error
+    /// if another operation or an explicit pin / enter batch is active.
+    /// On success, all keys, values, tombstones and counters are reset, and
+    /// the same allocation is ready for reuse. No memory is allocated.
+    pub fn try_clear(&self) -> Result<(), MapBusy> {
+        if self
+            .reclaiming
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(MapBusy);
+        }
+
+        let busy = self.active_ops.load(Ordering::SeqCst) != 0
+            || self
+                .epoch_locals
+                .iter()
+                .any(|local| local.load(Ordering::SeqCst) != 0);
+        if busy {
+            self.reclaiming.store(false, Ordering::SeqCst);
+            return Err(MapBusy);
+        }
+
+        for slot in &self.slots {
+            slot.key.store(0, Ordering::Relaxed);
+            slot.value.store(0, Ordering::Relaxed);
+            slot.readers.store(0, Ordering::Relaxed);
+            slot.state.store(EMPTY, Ordering::SeqCst);
+        }
+        self.live_count.store(0, Ordering::Relaxed);
+        self.retired_count.store(0, Ordering::Relaxed);
+        self.epoch_global.fetch_add(1, Ordering::AcqRel);
+        self.reclaiming.store(false, Ordering::Release);
+        Ok(())
     }
 
     fn occupy_tombstone(&self, idx: usize, key: u64, value: u64) -> bool {
