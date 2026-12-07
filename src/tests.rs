@@ -1,5 +1,5 @@
 use std::vec;
-use super::{EpochMap, MapFull};
+use super::{EpochMap, MapBusy, MapFull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
