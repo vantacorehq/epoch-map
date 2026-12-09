@@ -1,26 +1,20 @@
-<p align="center">
-  <img src="banner.svg" alt="epoch-map — fixed-capacity concurrent index" width="100%">
-</p>
-
 # epoch-map
 
-**A fixed-capacity concurrent hash map for Rust systems that need bounded storage and explicit reclamation.**
+A fixed-capacity concurrent hash map for Rust systems that need bounded storage and explicit reclamation.
 
-`epoch-map` is a zero-runtime-dependency `no_std` + `alloc` map. Its table is allocated once; operations on the hot path do not allocate. It is implemented in safe Rust and forbids unsafe code.
+`epoch-map` is a `no_std` + `alloc` map with no runtime dependencies. The table is allocated once; hot-path operations do not allocate. The implementation uses safe Rust and forbids unsafe code.
 
 ## Design
 
-Each slot coordinates state, reader pins, key, and value through atomic words. A mutation claims a slot, publishes the new state, and coordinates with active readers. Insertions use 64 sharded probe gates keyed by the initial bucket to prevent duplicate publication for the same key while allowing unrelated buckets to proceed independently.
-
-The slot lifecycle is:
+Each slot coordinates its state, reader pins, key, and value through atomic words. Mutations claim slots, publish state transitions, and coordinate with active readers. Insertions use 64 sharded probe gates keyed by the initial bucket to prevent duplicate publication for the same key while allowing unrelated buckets to proceed independently.
 
 ```text
-EMPTY ──► BUSY ──► OCCUPIED ──► TOMBSTONE
-  ▲                                │
-  └──────── quiescent reclaim ─────┘
+EMPTY -> BUSY -> OCCUPIED -> TOMBSTONE
+  ^                              |
+  +------- quiescent reclaim ----+
 ```
 
-A tombstone is not immediately treated as empty: the remainder of the key's probe sequence must be searched before reusing it. This preserves uniqueness even when the table has no empty slots.
+A tombstone is not immediately treated as empty. The rest of the key's probe sequence must be searched before reuse, preserving uniqueness even when the table has no empty slots.
 
 ## API
 
@@ -42,21 +36,21 @@ drop(pin);
 let reclaimed = map.try_advance_and_reclaim();
 ```
 
-Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when a full table must be handled as `Err(MapFull)`. The corresponding convenience methods panic on capacity exhaustion. `Word` is sealed to built-in integer and boolean types.
+Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacity exhaustion must be returned as `Err(MapFull)`. Convenience methods panic when the table is full. `Word` is sealed to built-in integer and boolean types.
 
 ## Concurrency and memory model
 
-- Per-slot atomic ownership; conflicting operations may spin on `BUSY`. **The implementation is not lock-free.**
-- Reader pins prevent a slot from being reused while a read is in progress.
-- Slot state and reader-count handshakes use `SeqCst`; publication uses Acquire/Release.
+- Per-slot atomic ownership; conflicting operations may spin on `BUSY`. The implementation is not lock-free.
+- Reader pins prevent slot reuse while a read is in progress.
+- Slot-state and reader-count handshakes use `SeqCst`; publication uses Acquire/Release.
 - Approximate counters use Relaxed ordering only where their documented semantics permit it.
 - Reclamation closes the operation gate and proceeds only when operations and registered batches are quiescent. If activity remains, it returns immediately with zero reclaimed slots.
-- `pin(tid)` is an RAII batch registration. Each overlapping batch must use a distinct id below `MAX_THREADS`; duplicate active ids panic. Dropping the guard releases registration during normal return or unwinding.
-- Manual `enter` / `exit` registration is available for callers that manage the lifecycle themselves.
+- `pin(tid)` is an RAII batch registration. Overlapping batches must use distinct ids below `MAX_THREADS`; duplicate active ids panic.
+- Manual `enter` / `exit` registration is available when the caller manages the lifecycle directly.
 
 ## Whole-table reset
 
-`try_clear()` provides a non-blocking full reset for cache flushes and generation changes. It returns `Err(MapBusy)` while any map operation or explicit epoch batch is active. Once quiescent, it clears slot state and both counters without reallocating the table; the map can be populated again immediately.
+`try_clear()` provides a non-blocking reset for cache flushes and generation changes. It returns `Err(MapBusy)` while a map operation or explicit epoch batch is active. Once quiescent, it clears slot state and counters without reallocating the table.
 
 ## Capacity and complexity
 
@@ -74,8 +68,8 @@ cargo miri test --lib
 cargo bench --bench contention
 ```
 
-The contention benchmark covers 4, 8, and 16 threads; read/write mixes; a broad 16K-key space; and a 64-key hot set. DashMap comparisons include diffuse traffic and a single hot key. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
+The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 16K-key space, and a 64-key hot set. DashMap comparisons include diffuse traffic and a single hot key. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+See [LICENSE](LICENSE).
