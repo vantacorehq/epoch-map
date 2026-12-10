@@ -100,8 +100,10 @@ fn run_workload(
         }));
     }
 
-    start_barrier.wait();
+    // Start before releasing workers so the first operations cannot run
+    // outside the measured interval due to scheduler timing.
     let started = Instant::now();
+    start_barrier.wait();
     finish_barrier.wait();
     let elapsed = started.elapsed();
 
