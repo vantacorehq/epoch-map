@@ -743,3 +743,70 @@ fn get_or_insert_never_reads_a_reused_colliding_slots_value() {
     let _ = map.insert(first_key, 0x1111);
     assert_eq!(map.get(&first_key), Some(0x1111));
 }
+
+#[test]
+fn deterministic_mixed_operations_match_a_reference_map() {
+    use std::collections::BTreeMap;
+
+    let map = EpochMap::<u64, u64, 128>::new();
+    let mut reference = BTreeMap::new();
+    let mut state = 0x6a09_e667_f3bc_c909u64;
+
+    for step in 0..25_000u64 {
+        // Fixed-seed xorshift keeps failures exactly reproducible.
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let key = (state >> 16) % 96;
+        let value = state.rotate_left(23) ^ step;
+        match state % 7 {
+            0 => {
+                assert_eq!(map.insert(key, value), reference.insert(key, value));
+            }
+            1 => {
+                assert_eq!(map.remove(&key), reference.remove(&key));
+            }
+            2 => {
+                assert_eq!(map.get(&key), reference.get(&key).copied());
+            }
+            3 => {
+                let expected = reference.get_mut(&key).map(|stored| {
+                    *stored = stored.wrapping_add(value);
+                    *stored
+                });
+                assert_eq!(map.update(&key, |stored| stored.wrapping_add(value)), expected);
+            }
+            4 => {
+                let should_remove = reference.get(&key).is_some_and(|stored| stored % 3 == 0);
+                let expected = if should_remove { reference.remove(&key) } else { None };
+                assert_eq!(map.remove_if(&key, |stored| *stored % 3 == 0), expected);
+            }
+            5 => {
+                let expected = *reference.entry(key).or_insert(value);
+                assert_eq!(map.get_or_insert(key, value), expected);
+            }
+            _ => {
+                let _ = map.try_advance_and_reclaim();
+            }
+        }
+
+        assert_eq!(map.len(), reference.len(), "length diverged at step {step}");
+        if step % 257 == 0 {
+            for check_key in 0..96u64 {
+                assert_eq!(
+                    map.get(&check_key),
+                    reference.get(&check_key).copied(),
+                    "value diverged for key {check_key} at step {step}"
+                );
+            }
+        }
+        if step != 0 && step % 4_093 == 0 {
+            map.try_clear().unwrap();
+            reference.clear();
+        }
+    }
+
+    for key in 0..96u64 {
+        assert_eq!(map.get(&key), reference.get(&key).copied());
+    }
+}
