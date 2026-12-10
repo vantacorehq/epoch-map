@@ -298,6 +298,27 @@ fn reads_never_pair_a_reused_slot_key_with_another_values_payload() {
 }
 
 #[test]
+fn pin_guard_unregisters_during_unwinding_and_allows_reclamation() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.insert(7, 70), None);
+    assert_eq!(map.remove(&7), Some(70));
+    assert_eq!(map.retired(), 1);
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = map.pin(11);
+        panic!("abort pinned batch");
+    }));
+    assert!(result.is_err());
+
+    assert_eq!(map.try_advance_and_reclaim(), 1);
+    assert_eq!(map.retired(), 0);
+    assert_eq!(map.insert(7, 71), None);
+    assert_eq!(map.get(&7), Some(71));
+}
+
+#[test]
 fn panicking_update_restores_the_slot_and_preserves_its_value() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
