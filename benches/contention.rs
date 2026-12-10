@@ -39,6 +39,27 @@ fn run_workload(
     // Keep the same 50% initial hit rate for both broad and hot-key sets.
     prefill(&map, key_space / 2);
 
+    // Precompute keys and operation kinds before timing. Random-number
+    // generation must not be mistaken for hash-map throughput.
+    let workloads: Vec<Vec<(u64, u8)>> = (0..threads)
+        .map(|_| {
+            let mut rng = rand::thread_rng();
+            (0..ops_per_thread)
+                .map(|_| {
+                    let key = rng.gen_range(0..key_space);
+                    let operation = if rng.gen_range(0..100) < read_pct {
+                        0
+                    } else if rng.gen_bool(0.5) {
+                        1
+                    } else {
+                        2
+                    };
+                    (key, operation)
+                })
+                .collect()
+        })
+        .collect();
+
     // Construct workers before starting the timer so thread creation does
     // not dominate the map-throughput measurement.
     let total_ops = Arc::new(AtomicU64::new(0));
@@ -46,27 +67,26 @@ fn run_workload(
     let finish_barrier = Arc::new(Barrier::new(threads + 1));
     let mut handles = Vec::with_capacity(threads);
 
-    for tid in 0..threads {
+    for (tid, workload) in workloads.into_iter().enumerate() {
         let map = Arc::clone(&map);
         let total_ops = Arc::clone(&total_ops);
         let start_barrier = Arc::clone(&start_barrier);
         let finish_barrier = Arc::clone(&finish_barrier);
         handles.push(thread::spawn(move || {
-            let mut rng = rand::thread_rng();
-            let mut latencies = Vec::with_capacity(ops_per_thread as usize);
+            let mut latencies = Vec::with_capacity(workload.len());
             map.enter(tid);
             start_barrier.wait();
 
-            for _ in 0..ops_per_thread {
-                let key = rng.gen_range(0..key_space);
+            for (key, operation) in workload {
                 let start = Instant::now();
-                if rng.gen_range(0..100) < read_pct {
-                    let _ = black_box(map.get(&key));
-                } else {
-                    // 50/50 insert vs remove among writes
-                    if rng.gen_bool(0.5) {
+                match operation {
+                    0 => {
+                        let _ = black_box(map.get(&key));
+                    }
+                    1 => {
                         let _ = map.insert(key, key);
-                    } else {
+                    }
+                    _ => {
                         let _ = map.remove(&key);
                     }
                 }
