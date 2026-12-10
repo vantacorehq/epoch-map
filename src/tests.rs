@@ -564,6 +564,34 @@ fn fallible_get_or_insert_reports_full_table() {
     assert!(called);
 }
 #[test]
+fn try_clear_backs_off_while_an_operation_is_in_flight() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    map.insert(7, 70);
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+
+    let updater = {
+        let map = Arc::clone(&map);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        thread::spawn(move || {
+            map.update(&7, |value| {
+                entered.wait();
+                release.wait();
+                value + 1
+            })
+        })
+    };
+
+    entered.wait();
+    assert_eq!(map.try_clear(), Err(MapBusy));
+    release.wait();
+    assert_eq!(updater.join().unwrap(), Some(71));
+    assert_eq!(map.get(&7), Some(71));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
 fn update_and_remove_are_serialized_on_the_slot() {
     let map = Arc::new(EpochMap::<u64, u64, 64>::new());
     map.insert(1, 10);
