@@ -774,11 +774,18 @@ fn deterministic_mixed_operations_match_a_reference_map() {
                     *stored = stored.wrapping_add(value);
                     *stored
                 });
-                assert_eq!(map.update(&key, |stored| stored.wrapping_add(value)), expected);
+                assert_eq!(
+                    map.update(&key, |stored| stored.wrapping_add(value)),
+                    expected
+                );
             }
             4 => {
                 let should_remove = reference.get(&key).is_some_and(|stored| stored % 3 == 0);
-                let expected = if should_remove { reference.remove(&key) } else { None };
+                let expected = if should_remove {
+                    reference.remove(&key)
+                } else {
+                    None
+                };
                 assert_eq!(map.remove_if(&key, |stored| *stored % 3 == 0), expected);
             }
             5 => {
