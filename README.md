@@ -73,3 +73,16 @@ The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 
 ## License
 
 See [LICENSE](LICENSE).
+
+
+## Reproducible contention benchmarks
+
+Run the deterministic workload locally with:
+
+```bash
+cargo bench --bench contention -- --noplot
+```
+
+Each worker uses a fixed, worker-specific PRNG seed; key selection and operation mix are generated before timing. The benchmark covers broad and hot key spaces, multiple thread counts, read/write mixes, throughput, and p50/p99/p99.9 operation latency. Criterion's machine-dependent measurements are not treated as portable performance claims.
+
+The manually triggered **Reproducible contention benchmarks** workflow records the runner CPU model, topology, governor when exposed, process affinity, kernel, and Rust toolchain, then uploads the raw Criterion output as a 90-day artifact. Compare runs only when the recorded environments are materially equivalent.
