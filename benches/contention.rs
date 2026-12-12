@@ -8,7 +8,8 @@
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use epoch_map::EpochMap;
-use rand::Rng;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -43,7 +44,7 @@ fn run_workload(
     // generation must not be mistaken for hash-map throughput.
     let workloads: Vec<Vec<(u64, u8)>> = (0..threads)
         .map(|_| {
-            let mut rng = rand::thread_rng();
+            let mut rng = StdRng::seed_from_u64(0x4550_4f43_4800_0000 ^ tid as u64);
             (0..ops_per_thread)
                 .map(|_| {
                     let key = rng.gen_range(0..key_space);
