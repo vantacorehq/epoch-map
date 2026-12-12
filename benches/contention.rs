@@ -43,7 +43,7 @@ fn run_workload(
     // Precompute keys and operation kinds before timing. Random-number
     // generation must not be mistaken for hash-map throughput.
     let workloads: Vec<Vec<(u64, u8)>> = (0..threads)
-        .map(|_| {
+        .map(|tid| {
             let mut rng = StdRng::seed_from_u64(0x4550_4f43_4800_0000 ^ tid as u64);
             (0..ops_per_thread)
                 .map(|_| {
