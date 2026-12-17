@@ -319,6 +319,42 @@ fn pin_guard_unregisters_during_unwinding_and_allows_reclamation() {
 }
 
 #[test]
+fn duplicate_thread_registration_panics_without_unpinning_the_original_guard() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let map = EpochMap::<u64, u64, 16>::new();
+    let guard = map.pin(3);
+    let duplicate = catch_unwind(AssertUnwindSafe(|| {
+        let _second = map.pin(3);
+    }));
+
+    assert!(duplicate.is_err());
+    assert_eq!(map.insert(7, 70), None);
+    assert_eq!(map.get(&7), Some(70));
+    drop(guard);
+
+    let reused = map.pin(3);
+    assert_eq!(map.try_clear(), Err(MapBusy));
+    drop(reused);
+    map.try_clear().unwrap();
+    assert!(map.is_empty());
+}
+
+#[test]
+fn out_of_range_thread_registration_is_rejected() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use super::MAX_THREADS;
+
+    let map = EpochMap::<u64, u64, 16>::new();
+    let result = catch_unwind(AssertUnwindSafe(|| map.enter(MAX_THREADS)));
+    assert!(result.is_err());
+
+    // A rejected registration must not leave any epoch slot pinned.
+    assert_eq!(map.insert(1, 10), None);
+    assert_eq!(map.try_advance_and_reclaim(), 0);
+}
+
+#[test]
 fn panicking_update_restores_the_slot_and_preserves_its_value() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
