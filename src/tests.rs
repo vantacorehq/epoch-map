@@ -342,8 +342,8 @@ fn duplicate_thread_registration_panics_without_unpinning_the_original_guard() {
 
 #[test]
 fn out_of_range_thread_registration_is_rejected() {
-    use std::panic::{catch_unwind, AssertUnwindSafe};
     use super::MAX_THREADS;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
 
     let map = EpochMap::<u64, u64, 16>::new();
     let result = catch_unwind(AssertUnwindSafe(|| map.enter(MAX_THREADS)));
