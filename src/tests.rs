@@ -854,7 +854,6 @@ fn deterministic_mixed_operations_match_a_reference_map() {
     }
 }
 
-
 #[test]
 fn deterministic_mixed_operations_match_reference_map() {
     use std::collections::HashMap;
@@ -883,13 +882,25 @@ fn deterministic_mixed_operations_match_reference_map() {
                 } else {
                     Err(MapFull)
                 };
-                assert_eq!(map.try_insert(key, value), expected, "insert at step {step}");
+                assert_eq!(
+                    map.try_insert(key, value),
+                    expected,
+                    "insert at step {step}"
+                );
             }
             2 => {
-                assert_eq!(map.remove(&key), reference.remove(&key), "remove at step {step}");
+                assert_eq!(
+                    map.remove(&key),
+                    reference.remove(&key),
+                    "remove at step {step}"
+                );
             }
             _ => {
-                assert_eq!(map.get(&key), reference.get(&key).copied(), "get at step {step}");
+                assert_eq!(
+                    map.get(&key),
+                    reference.get(&key).copied(),
+                    "get at step {step}"
+                );
             }
         }
 
@@ -908,6 +919,10 @@ fn deterministic_mixed_operations_match_reference_map() {
 
     assert_eq!(map.len(), reference.len());
     for key in 0..512u64 {
-        assert_eq!(map.get(&key), reference.get(&key).copied(), "final key {key}");
+        assert_eq!(
+            map.get(&key),
+            reference.get(&key).copied(),
+            "final key {key}"
+        );
     }
 }
