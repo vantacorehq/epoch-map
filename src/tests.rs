@@ -853,3 +853,61 @@ fn deterministic_mixed_operations_match_a_reference_map() {
         assert_eq!(map.get(&key), reference.get(&key).copied());
     }
 }
+
+
+#[test]
+fn deterministic_mixed_operations_match_reference_map() {
+    use std::collections::HashMap;
+
+    const CAPACITY: usize = 256;
+    let map = EpochMap::<u64, u64, CAPACITY>::new();
+    let mut reference = HashMap::<u64, u64>::new();
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+
+    // A fixed-seed state machine makes failures reproducible without relying
+    // on scheduler timing or an external property-testing runtime.
+    for step in 0..50_000u64 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let key = (state >> 16) % 512;
+        let value = state.rotate_left(23) ^ step;
+
+        match state % 4 {
+            0 | 1 => {
+                let expected = if reference.contains_key(&key) {
+                    Ok(reference.insert(key, value))
+                } else if reference.len() < CAPACITY {
+                    reference.insert(key, value);
+                    Ok(None)
+                } else {
+                    Err(MapFull)
+                };
+                assert_eq!(map.try_insert(key, value), expected, "insert at step {step}");
+            }
+            2 => {
+                assert_eq!(map.remove(&key), reference.remove(&key), "remove at step {step}");
+            }
+            _ => {
+                assert_eq!(map.get(&key), reference.get(&key).copied(), "get at step {step}");
+            }
+        }
+
+        if step % 257 == 0 {
+            let _ = map.try_advance_and_reclaim();
+            assert_eq!(map.len(), reference.len(), "length at step {step}");
+            for probe_key in 0..512u64 {
+                assert_eq!(
+                    map.get(&probe_key),
+                    reference.get(&probe_key).copied(),
+                    "key {probe_key} at step {step}"
+                );
+            }
+        }
+    }
+
+    assert_eq!(map.len(), reference.len());
+    for key in 0..512u64 {
+        assert_eq!(map.get(&key), reference.get(&key).copied(), "final key {key}");
+    }
+}
