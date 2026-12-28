@@ -926,3 +926,43 @@ fn deterministic_mixed_operations_match_reference_map() {
         );
     }
 }
+
+
+#[test]
+fn batched_lookups_reuse_output_and_match_individual_reads() {
+    let map = EpochMap::<u64, u64, 128>::new();
+    for key in 0..80u64 {
+        map.insert(key * 3, key * 17);
+    }
+
+    let keys: Vec<u64> = (0..120u64).map(|i| i * 2).collect();
+    let expected: Vec<Option<u64>> = keys.iter().map(|key| map.get(key)).collect();
+    let mut output = vec![Some(u64::MAX); keys.len()];
+
+    map.get_many_into(&keys, &mut output);
+    assert_eq!(output, expected);
+
+    // Reuse the same caller-owned output buffer after mutations.
+    map.remove(&0);
+    map.insert(2, 999);
+    map.get_many_into(&keys, &mut output);
+    assert_eq!(output[0], None);
+    assert_eq!(output[1], Some(999));
+    assert_eq!(output[2], None);
+}
+
+#[test]
+fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    map.insert(1, 10);
+    map.insert(2, 20);
+    map.remove(&2);
+
+    let _pin = map.pin(5);
+    let keys = [1, 2, 3];
+    let mut output = [None; 3];
+    map.get_many_into(&keys, &mut output);
+
+    assert_eq!(output, [Some(10), None, None]);
+    assert_eq!(map.try_advance_and_reclaim(), 0);
+}
