@@ -604,11 +604,9 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
     }
 
-    pub fn get(&self, key: &K) -> Option<V> {
-        let _operation = self.begin_operation();
-        let kw = key.to_word();
+    #[inline]
+    fn get_inner(&self, kw: u64) -> Option<V> {
         let start = Self::start(kw);
-
         for probe in 0..N {
             let slot = &self.slots[(start + probe) & (N - 1)];
             loop {
@@ -619,8 +617,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         if slot.key.load(Ordering::Relaxed) != kw {
                             break;
                         }
-                        // Pin a shared read before touching the key/value pair.
-                        // If a writer already claimed BUSY, release and retry.
                         slot.readers.fetch_add(1, Ordering::SeqCst);
                         let guard = ReadGuard(&slot.readers);
                         if slot.state.load(Ordering::SeqCst) != OCCUPIED {
@@ -645,6 +641,32 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             }
         }
         None
+    }
+
+    /// Looks up one key while holding the operation gate.
+    #[inline]
+    pub fn get(&self, key: &K) -> Option<V> {
+        let _operation = self.begin_operation();
+        self.get_inner(key.to_word())
+    }
+
+    /// Looks up a batch under one operation-gate admission.
+    ///
+    /// This amortizes global reclamation-gate traffic across the batch.
+    /// Output must have the same length as keys; each output element is
+    /// overwritten with the corresponding lookup result. No allocation occurs.
+    ///
+    /// The batch is protected from reclamation as a whole, but lookups are
+    /// individually concurrent and do not form an atomic snapshot.
+    ///
+    /// # Panics
+    /// Panics if output.len() != keys.len().
+    pub fn get_many_into(&self, keys: &[K], output: &mut [Option<V>]) {
+        assert_eq!(keys.len(), output.len(), "keys/output length mismatch");
+        let _operation = self.begin_operation();
+        for (key, result) in keys.iter().zip(output.iter_mut()) {
+            *result = self.get_inner(key.to_word());
+        }
     }
 
     #[inline]
