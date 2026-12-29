@@ -79,6 +79,33 @@ algorithmic attempts, not wall-clock latency or scheduler delay. Existing
 `get` remains the convenience API and may spin while a conflicting slot is
 being modified.
 
+## Bounded operations
+
+The bounded API reports contention instead of spinning internally:
+
+```rust
+use epoch_map::{EpochMap, InsertResult, LookupResult};
+
+let map = EpochMap::<u64, u64, 1024>::new();
+assert_eq!(map.try_insert_bounded(7, 91), InsertResult::Inserted);
+
+match map.try_get_bounded(&7) {
+    LookupResult::Found(value) => assert_eq!(value, 91),
+    LookupResult::NotFound => unreachable!("key was inserted"),
+    LookupResult::Busy => {
+        // Apply an application-defined retry or overload policy.
+    }
+}
+
+assert_eq!(map.try_insert_bounded(7, 92), InsertResult::Replaced(91));
+```
+
+try_get_bounded and try_insert_bounded perform at most N slot probes and
+return Busy on slot, shard, or reclamation contention. Full means the
+insertion completed its probe sequence and found no reusable slot. These are
+algorithmic attempt bounds, not hard real-time wall-clock guarantees. Existing
+convenience APIs retain their original blocking/spinning behavior.
+
 ## Whole-table reset
 
 `try_clear()` provides a non-blocking reset for cache flushes and generation changes. It returns `Err(MapBusy)` while a map operation or explicit epoch batch is active. Once quiescent, it clears slot state and counters without reallocating the table.
