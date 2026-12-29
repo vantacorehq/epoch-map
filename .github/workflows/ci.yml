@@ -38,8 +38,8 @@ jobs:
         run: |
           cargo bench --bench contention -- t4_r95_keys4096 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
           cargo bench --bench contention -- t8_r50_keys64 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
-      - name: Run DashMap comparison benchmark smoke test
-        run: cargo bench --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+      - name: Run DashMap and Papaya comparison benchmark smoke test
+        run: cargo bench --bench vs_concurrent_maps -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Audit dependencies
