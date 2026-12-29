@@ -1073,7 +1073,10 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
     assert_eq!(map.remove(&first), Some(10));
     // An existing key beyond a tombstone must be replaced in place; inserting
     // into the earlier tombstone would create a duplicate key in the probe chain.
-    assert_eq!(map.try_insert_bounded(second, 21), InsertResult::Replaced(20));
+    assert_eq!(
+        map.try_insert_bounded(second, 21),
+        InsertResult::Replaced(20)
+    );
     assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
 
     let third = (512..4096u64)
@@ -1126,7 +1129,6 @@ fn bounded_remove_preserves_value_when_readers_are_pinned() {
     assert_eq!(map.retired(), 0);
 }
 
-
 #[test]
 fn bounded_operations_survive_parallel_disjoint_key_workloads() {
     let map = Arc::new(EpochMap::<u64, u64, 256>::new());
@@ -1149,7 +1151,10 @@ fn bounded_operations_survive_parallel_disjoint_key_workloads() {
                         InsertResult::Full => panic!("capacity unexpectedly exhausted"),
                     }
                 }
-                assert!(inserted, "bounded insertion retry budget exhausted for {key}");
+                assert!(
+                    inserted,
+                    "bounded insertion retry budget exhausted for {key}"
+                );
 
                 let mut found = false;
                 for _ in 0..100_000 {
@@ -1177,7 +1182,6 @@ fn bounded_operations_survive_parallel_disjoint_key_workloads() {
         assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key ^ 0x5a5a));
     }
 }
-
 
 #[test]
 fn bounded_replacement_never_exposes_a_missing_value_to_concurrent_readers() {
