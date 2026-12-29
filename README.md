@@ -113,7 +113,7 @@ cargo miri test --lib
 cargo bench --bench contention
 ```
 
-The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 4K-key space, and a 64-key hot set. DashMap comparisons include a bounded diffuse upsert/read workload and a single hot key. Benchmark map construction and worker startup are excluded from the timed interval; the fixed-capacity EpochMap fixture stays within the same operation/key budget. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
+The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 4K-key space, and a 64-key hot set. DashMap and Papaya comparisons include a bounded diffuse upsert/read workload and a single hot key. Benchmark map construction and worker startup are excluded from the timed interval; the fixed-capacity EpochMap fixture stays within the same operation/key budget. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
 
 ## License
 
