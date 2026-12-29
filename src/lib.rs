@@ -996,7 +996,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 }
 
 mod bounded;
-pub use bounded::{InsertResult, LookupResult};
+pub use bounded::{InsertResult, LookupResult, RemoveResult};
 
 #[cfg(test)]
 mod tests;
