@@ -985,3 +985,42 @@ fn bounded_lookup_reports_slot_contention_explicitly() {
     map.slots[index].state.store(EMPTY, Ordering::SeqCst);
     assert_eq!(map.try_get_bounded(&key), LookupResult::NotFound);
 }
+
+
+#[test]
+fn bounded_insert_handles_insert_replace_remove_and_tombstone_reuse() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(5, 10), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(5, 11), InsertResult::Replaced(10));
+    assert_eq!(map.try_get_bounded(&5), LookupResult::Found(11));
+    assert_eq!(map.remove(&5), Some(11));
+    assert_eq!(map.try_insert_bounded(5, 12), InsertResult::Inserted);
+    assert_eq!(map.try_get_bounded(&5), LookupResult::Found(12));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
+fn bounded_insert_distinguishes_full_from_contention() {
+    let map = EpochMap::<u64, u64, 4>::new();
+    for key in 0..4u64 {
+        assert_eq!(map.try_insert_bounded(key, key + 100), InsertResult::Inserted);
+    }
+    assert_eq!(map.try_insert_bounded(100, 200), InsertResult::Full);
+
+    let contended = EpochMap::<u64, u64, 4>::new();
+    let key = 9u64;
+    let index = EpochMap::<u64, u64, 4>::start(key);
+    contended.slots[index].state.store(BUSY, Ordering::SeqCst);
+    assert_eq!(contended.try_insert_bounded(key, 1), InsertResult::Busy);
+    contended.slots[index].state.store(EMPTY, Ordering::SeqCst);
+}
+
+#[test]
+fn bounded_insert_returns_busy_when_its_shard_is_contended() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    let shard = EpochMap::<u64, u64, 16>::start(3) % super::INSERT_SHARDS;
+    map.insert_locks[shard].store(true, Ordering::Release);
+    assert_eq!(map.try_insert_bounded(3, 30), InsertResult::Busy);
+    map.insert_locks[shard].store(false, Ordering::Release);
+}
