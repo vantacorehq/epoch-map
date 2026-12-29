@@ -50,3 +50,12 @@ jobs:
         run: cargo check --no-default-features --lib
       - name: Test no-default-features build
         run: cargo test --no-default-features --lib
+
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.79.0
+      - name: Check declared MSRV
+        run: cargo check --no-default-features --lib
