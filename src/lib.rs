@@ -7,9 +7,9 @@
 //!
 //! ## Highlights
 //!
-//! - **100% safe Rust**, `no_std` + `alloc` (optional `std` feature for convenience).
+//! - **100% safe Rust**, `no_std` with inline fixed-capacity storage (optional `std` feature for convenience).
 //! - Zero runtime dependencies.
-//! - Table allocated **once** in `new()`; no further allocations on the hot path.
+//! - No heap allocation: slot storage and coordination state are inline in the map.
 //! - Shared per-slot reader pins, exclusive BUSY writers, and sharded insertion gates.
 //! - Keys & values are machine words (implement [`Word`]).
 //! - Open addressing + linear probing, power-of-two capacity.
