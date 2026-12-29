@@ -57,7 +57,7 @@ Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacit
 The bounded API reports contention instead of spinning internally:
 
 ```rust
-use epoch_map::{EpochMap, InsertResult, LookupResult};
+use epoch_map::{EpochMap, InsertResult, LookupResult, RemoveResult};
 
 let map = EpochMap::<u64, u64, 1024>::new();
 assert_eq!(map.try_insert_bounded(7, 91), InsertResult::Inserted);
@@ -71,10 +71,11 @@ match map.try_get_bounded(&7) {
 }
 
 assert_eq!(map.try_insert_bounded(7, 92), InsertResult::Replaced(91));
+assert_eq!(map.try_remove_bounded(&7), RemoveResult::Removed(92));
 ```
 
-try_get_bounded and try_insert_bounded perform at most N slot probes and
-return Busy on slot, shard, or reclamation contention. Full means the
+try_get_bounded, try_insert_bounded, and try_remove_bounded perform at most N
+slot probes and return Busy on slot, shard, or reclamation contention. Full means the
 insertion completed its probe sequence and found no reusable slot. These are
 algorithmic attempt bounds, not hard real-time wall-clock guarantees. Existing
 convenience APIs retain their original blocking/spinning behavior.
