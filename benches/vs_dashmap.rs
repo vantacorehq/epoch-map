@@ -103,7 +103,6 @@ fn bench_hot_key(c: &mut Criterion) {
             let mut elapsed = Duration::ZERO;
             for _ in 0..iters {
                 elapsed += measure_parallel(THREADS, |tid| {
-                    dash_write.insert(0, tid as u64);
                     for _ in 0..OPS / THREADS {
                         dash_write.insert(0, tid as u64);
                         black_box(dash_write.get(&0));
