@@ -32,6 +32,18 @@ pub enum InsertResult<V> {
     Busy,
 }
 
+
+/// Outcome of a bounded removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveResult<V> {
+    /// The key was removed and its previous value is returned.
+    Removed(V),
+    /// The probe sequence proves the key is absent.
+    NotFound,
+    /// A slot or reclamation transition was contended.
+    Busy,
+}
+
 struct Operation<'a>(&'a AtomicUsize);
 
 impl Drop for Operation<'_> {
@@ -242,5 +254,69 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         }
 
         InsertResult::Full
+    }
+}
+
+
+impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
+    /// Attempts to remove one key without spinning.
+    ///
+    /// The method performs at most N slot probes. If a matching slot has
+    /// readers pinned, it restores the occupied state and returns Busy without
+    /// changing the stored value. This bounds algorithmic attempts, not
+    /// wall-clock execution time.
+    pub fn try_remove_bounded(&self, key: &K) -> RemoveResult<V> {
+        if self.reclaiming.load(Ordering::SeqCst) {
+            return RemoveResult::Busy;
+        }
+
+        self.active_ops.fetch_add(1, Ordering::SeqCst);
+        let _operation = Operation(&self.active_ops);
+        if self.reclaiming.load(Ordering::SeqCst) {
+            return RemoveResult::Busy;
+        }
+
+        let kw = key.to_word();
+        let start = Self::start(kw);
+
+        for probe in 0..N {
+            let slot = &self.slots[(start + probe) & (N - 1)];
+            match slot.state.load(Ordering::Acquire) {
+                EMPTY => return RemoveResult::NotFound,
+                BUSY => return RemoveResult::Busy,
+                OCCUPIED => {
+                    if slot.key.load(Ordering::Relaxed) != kw {
+                        continue;
+                    }
+
+                    if slot
+                        .state
+                        .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        return RemoveResult::Busy;
+                    }
+
+                    if slot.readers.load(Ordering::SeqCst) != 0 {
+                        slot.state.store(OCCUPIED, Ordering::SeqCst);
+                        return RemoveResult::Busy;
+                    }
+
+                    let value = V::from_word(slot.value.load(Ordering::Relaxed));
+                    self.retired_count.fetch_add(1, Ordering::Relaxed);
+                    self.live_count.fetch_sub(1, Ordering::Relaxed);
+                    slot.state.store(TOMBSTONE, Ordering::SeqCst);
+                    return RemoveResult::Removed(value);
+                }
+                TOMBSTONE => {
+                    if slot.key.load(Ordering::Relaxed) == kw {
+                        return RemoveResult::NotFound;
+                    }
+                }
+                _ => return RemoveResult::Busy,
+            }
+        }
+
+        RemoveResult::NotFound
     }
 }
