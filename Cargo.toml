@@ -33,7 +33,7 @@ name = "contention"
 harness = false
 
 [[bench]]
-name = "vs_dashmap"
+name = "vs_concurrent_maps"
 harness = false
 
 [package.metadata.docs.rs]
