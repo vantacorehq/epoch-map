@@ -32,7 +32,6 @@ pub enum InsertResult<V> {
     Busy,
 }
 
-
 /// Outcome of a bounded removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoveResult<V> {
