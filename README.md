@@ -6,7 +6,7 @@
 </p>
 A fixed-capacity concurrent hash map for Rust systems that need bounded storage and explicit reclamation.
 
-`epoch-map` is a `no_std` + `alloc` map with no runtime dependencies. The table is allocated once; hot-path operations do not allocate. The implementation uses safe Rust and forbids unsafe code.
+`epoch-map` is a `no_std` map with no runtime dependencies and no heap allocation. Slot storage and coordination atomics live inline in the map; `EpochMap::new()` is `const`, so callers can place instances in static storage. The implementation uses safe Rust and forbids unsafe code.
 
 ## Design
 
@@ -52,6 +52,18 @@ Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacit
 - `pin(tid)` is an RAII batch registration. Overlapping batches must use distinct ids below `MAX_THREADS`; duplicate active ids panic.
 - Manual `enter` / `exit` registration is available when the caller manages the lifecycle directly.
 
+## Static storage
+
+For large capacities or constrained thread stacks, put the map in static storage:
+
+```rust
+use epoch_map::EpochMap;
+
+static MAP: EpochMap<u64, u64, 16_384> = EpochMap::new();
+```
+
+The constructor is `const`; this does not allocate or require a runtime initializer.
+
 ## Bounded operations
 
 The bounded API reports contention instead of spinning internally:
@@ -88,7 +100,8 @@ convenience APIs retain their original blocking/spinning behavior.
 
 - Capacity is a power of two; `MAX_THREADS = 128`.
 - Expected probing is practical O(1) at moderate load factors; worst-case probing is O(N).
-- No allocation occurs after construction.
+- No heap allocation occurs during construction or operation; the fixed-capacity slot array is inline in `EpochMap`.
+- Large instances should live in `static` storage or caller-managed memory, not as large stack locals. Stack footprint scales with `N`; CI benchmark fixtures use 4K slots.
 - Keep the load factor comfortably below 1.0; reclamation is deliberately conservative.
 
 ## Verification
