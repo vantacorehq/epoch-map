@@ -987,7 +987,17 @@ fn batched_removal_amortizes_gate_and_preserves_tombstone_accounting() {
     assert_eq!(map.get(&3), Some(30));
     assert_eq!(map.get(&5), Some(50));
 
-    assert_eq!(map.try_advance_and_reclaim(), 3);
-    assert_eq!(map.retired(), 0);
+    // Two tombstones are at the safe end of their probe chains. The
+    // remaining tombstone must stay until the live entries blocking its
+    // probe chain are removed.
+    assert_eq!(map.try_advance_and_reclaim(), 2);
+    assert_eq!(map.retired(), 1);
     assert_eq!(map.len(), 3);
+
+    for key in [1, 3, 5] {
+        assert_eq!(map.remove(&key), Some(key * 10));
+    }
+    assert_eq!(map.try_advance_and_reclaim(), 4);
+    assert_eq!(map.retired(), 0);
+    assert_eq!(map.len(), 0);
 }
