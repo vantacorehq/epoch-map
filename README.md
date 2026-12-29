@@ -61,7 +61,7 @@ Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacit
 - Capacity is a power of two; `MAX_THREADS = 128`.
 - Expected probing is practical O(1) at moderate load factors; worst-case probing is O(N).
 - No heap allocation occurs during construction or operation; the fixed-capacity slot array is inline in `EpochMap`.
-- Large instances should be placed in `static` storage or caller-managed memory rather than constructed as large stack locals.
+- Large instances should be placed in `static` storage or caller-managed memory rather than constructed as large stack locals. Stack footprint scales with `N`; benchmark fixtures use a 4K-slot map to remain safe on default CI thread stacks.
 - MSRV: Rust 1.79 (inline const array initialization).
 - Keep the load factor comfortably below 1.0; reclamation is deliberately conservative.
 
@@ -74,7 +74,7 @@ cargo miri test --lib
 cargo bench --bench contention
 ```
 
-The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 16K-key space, and a 64-key hot set. DashMap comparisons include diffuse traffic and a single hot key. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
+The contention benchmark covers 4, 8, and 16 threads, read/write mixes, a broad 4K-key space, and a 64-key hot set. DashMap comparisons include a bounded diffuse upsert/read workload and a single hot key. Benchmark map construction and worker startup are excluded from the timed interval; the fixed-capacity EpochMap fixture stays within the same operation/key budget. Results depend on CPU, compiler, and load factor; no universal throughput claim is made.
 
 ## License
 
