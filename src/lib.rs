@@ -861,8 +861,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         None
     }
 
-    pub fn remove(&self, key: &K) -> Option<V> {
-        let _operation = self.begin_operation();
+    fn remove_inner(&self, key: &K) -> Option<V> {
         let kw = key.to_word();
         let start = Self::start(kw);
 
@@ -904,6 +903,31 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
             }
         }
         None
+    }
+
+    /// Remove one key while holding the operation gate.
+    #[inline]
+    pub fn remove(&self, key: &K) -> Option<V> {
+        let _operation = self.begin_operation();
+        self.remove_inner(key)
+    }
+
+    /// Remove a batch under one operation-gate admission.
+    ///
+    /// This amortizes global reclamation-gate traffic across the batch.
+    /// Output must have the same length as keys; each output element is
+    /// overwritten with the value removed for the corresponding key.
+    /// Duplicate keys remove the value only at their first occurrence.
+    /// No allocation occurs.
+    ///
+    /// # Panics
+    /// Panics if output.len() != keys.len().
+    pub fn remove_many_into(&self, keys: &[K], output: &mut [Option<V>]) {
+        assert_eq!(keys.len(), output.len(), "keys/output length mismatch");
+        let _operation = self.begin_operation();
+        for (key, result) in keys.iter().zip(output.iter_mut()) {
+            *result = self.remove_inner(key);
+        }
     }
 
     /// Remove a value only when the predicate accepts it.
