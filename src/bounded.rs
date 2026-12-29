@@ -235,6 +235,7 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         // after the initial key read. Never publish under its key.
                         if slot.key.load(Ordering::Relaxed) != kw {
                             slot.state.store(TOMBSTONE, Ordering::SeqCst);
+                            first_tombstone.get_or_insert(index);
                             continue;
                         }
 
