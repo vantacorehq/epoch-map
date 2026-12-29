@@ -21,23 +21,23 @@ where
     F: Fn(usize) + Sync,
 {
     let start = Barrier::new(threads + 1);
-    let finish = Barrier::new(threads + 1);
 
     thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
         for tid in 0..threads {
             let start = &start;
-            let finish = &finish;
             let workload = &workload;
-            scope.spawn(move || {
+            handles.push(scope.spawn(move || {
                 start.wait();
                 workload(tid);
-                finish.wait();
-            });
+            }));
         }
 
         let began = Instant::now();
         start.wait();
-        finish.wait();
+        for handle in handles {
+            handle.join().expect("benchmark worker panicked");
+        }
         began.elapsed()
     })
 }
