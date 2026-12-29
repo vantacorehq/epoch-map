@@ -68,3 +68,110 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         LookupResult::NotFound
     }
 }
+
+/// Outcome of a bounded insertion or replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertResult<V> {
+    /// A new key was inserted.
+    Inserted,
+    /// An existing key was replaced; carries its previous value.
+    Replaced(V),
+    /// No reusable slot exists in the key's probe sequence.
+    Full,
+    /// A slot, insertion shard, or reclamation transition was contended.
+    Busy,
+}
+
+struct InsertLock<'a>(&'a core::sync::atomic::AtomicBool);
+impl Drop for InsertLock<'_> {
+    #[inline]
+    fn drop(&mut self) { self.0.store(false, Ordering::Release); }
+}
+
+impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
+    /// Attempts one bounded insertion/replacement without spinning.
+    ///
+    /// Acquires its insertion shard once and visits each probe at most once.
+    /// Contention is returned as InsertResult::Busy for caller-controlled retry.
+    /// This is an algorithmic bound, not a hard real-time wall-clock guarantee.
+    pub fn try_insert_bounded(&self, key: K, value: V) -> InsertResult<V> {
+        if self.reclaiming.load(Ordering::SeqCst) { return InsertResult::Busy; }
+        self.active_ops.fetch_add(1, Ordering::SeqCst);
+        let _operation = Operation(&self.active_ops);
+        if self.reclaiming.load(Ordering::SeqCst) { return InsertResult::Busy; }
+
+        let kw = key.to_word();
+        let vw = value.to_word();
+        let start = Self::start(kw);
+        let shard = &self.insert_locks[start % crate::INSERT_SHARDS];
+        if shard.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return InsertResult::Busy;
+        }
+        let _insert = InsertLock(shard);
+        let mut first_tombstone = None;
+
+        for probe in 0..N {
+            let index = (start + probe) & (N - 1);
+            let slot = &self.slots[index];
+            match slot.state.load(Ordering::Acquire) {
+                EMPTY => {
+                    let target = first_tombstone.unwrap_or(index);
+                    let target_slot = &self.slots[target];
+                    let expected = if first_tombstone.is_some() { TOMBSTONE } else { EMPTY };
+                    if target_slot.state.compare_exchange(expected, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                        return InsertResult::Busy;
+                    }
+                    target_slot.key.store(kw, Ordering::Relaxed);
+                    target_slot.value.store(vw, Ordering::Relaxed);
+                    target_slot.state.store(OCCUPIED, Ordering::SeqCst);
+                    if expected == TOMBSTONE { self.retired_count.fetch_sub(1, Ordering::Relaxed); }
+                    self.live_count.fetch_add(1, Ordering::Relaxed);
+                    return InsertResult::Inserted;
+                }
+                BUSY => return InsertResult::Busy,
+                OCCUPIED => {
+                    if slot.key.load(Ordering::Relaxed) != kw { continue; }
+                    if slot.state.compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                        return InsertResult::Busy;
+                    }
+                    if slot.readers.load(Ordering::SeqCst) != 0 {
+                        slot.state.store(OCCUPIED, Ordering::SeqCst);
+                        return InsertResult::Busy;
+                    }
+                    let old = slot.value.load(Ordering::Relaxed);
+                    slot.value.store(vw, Ordering::Relaxed);
+                    slot.state.store(OCCUPIED, Ordering::SeqCst);
+                    return InsertResult::Replaced(V::from_word(old));
+                }
+                TOMBSTONE => {
+                    if slot.key.load(Ordering::Relaxed) == kw {
+                        if slot.state.compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                            return InsertResult::Busy;
+                        }
+                        slot.value.store(vw, Ordering::Relaxed);
+                        slot.state.store(OCCUPIED, Ordering::SeqCst);
+                        self.retired_count.fetch_sub(1, Ordering::Relaxed);
+                        self.live_count.fetch_add(1, Ordering::Relaxed);
+                        return InsertResult::Inserted;
+                    }
+                    if first_tombstone.is_none() { first_tombstone = Some(index); }
+                }
+                _ => return InsertResult::Busy,
+            }
+        }
+
+        if let Some(index) = first_tombstone {
+            let slot = &self.slots[index];
+            if slot.state.compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                return InsertResult::Busy;
+            }
+            slot.key.store(kw, Ordering::Relaxed);
+            slot.value.store(vw, Ordering::Relaxed);
+            slot.state.store(OCCUPIED, Ordering::SeqCst);
+            self.retired_count.fetch_sub(1, Ordering::Relaxed);
+            self.live_count.fetch_add(1, Ordering::Relaxed);
+            return InsertResult::Inserted;
+        }
+        InsertResult::Full
+    }
+}
