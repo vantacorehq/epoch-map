@@ -1088,8 +1088,13 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
     assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
     assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
     assert_eq!(map.try_get_bounded(&first), LookupResult::NotFound);
-    assert_eq!(map.len(), 2);
-    assert_eq!(map.retired(), 0);
+
+    // Removing a key behind a tombstone must not truncate the probe chain.
+    assert_eq!(map.try_remove_bounded(&second), RemoveResult::Removed(21));
+    assert_eq!(map.try_get_bounded(&second), LookupResult::NotFound);
+    assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 1);
 }
 
 #[test]
