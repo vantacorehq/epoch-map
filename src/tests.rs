@@ -1234,3 +1234,101 @@ fn bounded_replacement_never_exposes_a_missing_value_to_concurrent_readers() {
     assert_eq!(map.try_get_bounded(&1), LookupResult::Found(20_000));
     assert_eq!(map.len(), 1);
 }
+
+#[test]
+fn bounded_operations_keep_keys_and_values_consistent_across_probe_origins() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let mut key_at_16 = Vec::new();
+    let mut key_at_17 = None;
+
+    for key in 0..100_000u64 {
+        match EpochMap::<u64, u64, 64>::start(key) {
+            16 if key_at_16.len() < 2 => key_at_16.push(key),
+            17 if key_at_17.is_none() => key_at_17 = Some(key),
+            _ => {}
+        }
+        if key_at_16.len() == 2 && key_at_17.is_some() {
+            break;
+        }
+    }
+
+    let blocker = key_at_16[0];
+    let moving = key_at_16[1];
+    let other = key_at_17.expect("must find a key for adjacent probe origin");
+
+    assert_eq!(map.try_insert_bounded(blocker, 7), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(other, 1_000), InsertResult::Inserted);
+
+    let first = {
+        let map = Arc::clone(&map);
+        thread::spawn(move || {
+            for iteration in 0..10_000u64 {
+                let value = 1_000 + iteration;
+                loop {
+                    match map.try_insert_bounded(other, value) {
+                        InsertResult::Inserted => break,
+                        InsertResult::Replaced(old) => {
+                            assert!((1_000..11_000).contains(&old));
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Full => panic!("unexpected full map"),
+                    }
+                }
+
+                loop {
+                    match map.try_remove_bounded(&other) {
+                        RemoveResult::Removed(old) => {
+                            assert!((1_000..11_000).contains(&old));
+                            break;
+                        }
+                        RemoveResult::NotFound => break,
+                        RemoveResult::Busy => thread::yield_now(),
+                    }
+                }
+            }
+        })
+    };
+
+    let second = {
+        let map = Arc::clone(&map);
+        thread::spawn(move || {
+            for iteration in 0..10_000u64 {
+                let value = 20_000 + iteration;
+                loop {
+                    match map.try_insert_bounded(moving, value) {
+                        InsertResult::Inserted => break,
+                        InsertResult::Replaced(old) => {
+                            assert!((20_000..30_000).contains(&old));
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Full => panic!("unexpected full map"),
+                    }
+                }
+
+                loop {
+                    match map.try_remove_bounded(&moving) {
+                        RemoveResult::Removed(old) => {
+                            assert!((20_000..30_000).contains(&old));
+                            break;
+                        }
+                        RemoveResult::NotFound => break,
+                        RemoveResult::Busy => thread::yield_now(),
+                    }
+                }
+            }
+        })
+    };
+
+    first.join().expect("first probe-origin worker panicked");
+    second.join().expect("second probe-origin worker panicked");
+
+    assert_eq!(map.get(&blocker), Some(7));
+    if let Some(value) = map.get(&other) {
+        assert!((1_000..11_000).contains(&value));
+    }
+    if let Some(value) = map.get(&moving) {
+        assert!((20_000..30_000).contains(&value));
+    }
+}
