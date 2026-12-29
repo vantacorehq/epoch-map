@@ -1024,3 +1024,28 @@ fn bounded_insert_returns_busy_when_its_shard_is_contended() {
     assert_eq!(map.try_insert_bounded(3, 30), InsertResult::Busy);
     map.insert_locks[shard].store(false, Ordering::Release);
 }
+
+
+#[test]
+fn bounded_insert_does_not_mutate_while_readers_are_pinned() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(41, 100), InsertResult::Inserted);
+    let index = EpochMap::<u64, u64, 16>::start(41);
+    map.slots[index].readers.store(1, Ordering::SeqCst);
+
+    assert_eq!(map.try_insert_bounded(41, 200), InsertResult::Busy);
+    assert_eq!(map.slots[index].state.load(Ordering::SeqCst), super::OCCUPIED);
+    map.slots[index].readers.store(0, Ordering::SeqCst);
+    assert_eq!(map.get(&41), Some(100));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn bounded_operations_report_reclamation_gate_contention() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    map.reclaiming.store(true, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&1), LookupResult::Busy);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Busy);
+    map.reclaiming.store(false, Ordering::SeqCst);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Inserted);
+}
