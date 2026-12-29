@@ -15,7 +15,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const CAPACITY: usize = 1 << 16; // 65536
+const CAPACITY: usize = 1 << 14; // 16384: keep inline map storage off small runner stacks
 const KEY_SPACE: u64 = 1 << 14; // Broad key space: low collision pressure
 const HOT_KEY_SPACE: u64 = 64; // Hot set: deliberately high collision pressure
 
