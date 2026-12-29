@@ -175,11 +175,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         return InsertResult::Busy;
                     }
 
-                    if expected == TOMBSTONE && target_slot.key.load(Ordering::Relaxed) != kw {
-                        target_slot.state.store(TOMBSTONE, Ordering::SeqCst);
-                        return InsertResult::Busy;
-                    }
-
                     target_slot.key.store(kw, Ordering::Relaxed);
                     target_slot.value.store(vw, Ordering::Relaxed);
                     target_slot.state.store(OCCUPIED, Ordering::SeqCst);
@@ -231,14 +226,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             return InsertResult::Busy;
                         }
 
-                        // A different probe chain may have reused this tombstone
-                        // after the initial key read. Never publish under its key.
-                        if slot.key.load(Ordering::Relaxed) != kw {
-                            slot.state.store(TOMBSTONE, Ordering::SeqCst);
-                            first_tombstone.get_or_insert(index);
-                            continue;
-                        }
-
                         slot.value.store(vw, Ordering::Relaxed);
                         slot.state.store(OCCUPIED, Ordering::SeqCst);
                         self.retired_count.fetch_sub(1, Ordering::Relaxed);
@@ -261,11 +248,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                 .compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
             {
-                return InsertResult::Busy;
-            }
-
-            if slot.key.load(Ordering::Relaxed) != kw {
-                slot.state.store(TOMBSTONE, Ordering::SeqCst);
                 return InsertResult::Busy;
             }
 
