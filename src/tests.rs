@@ -927,7 +927,6 @@ fn deterministic_mixed_operations_match_reference_map() {
     }
 }
 
-
 #[test]
 fn batched_lookups_reuse_output_and_match_individual_reads() {
     let map = EpochMap::<u64, u64, 128>::new();
