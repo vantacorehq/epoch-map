@@ -42,6 +42,12 @@ let reclaimed = map.try_advance_and_reclaim();
 
 Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacity exhaustion must be returned as `Err(MapFull)`. Convenience methods panic when the table is full. `Word` is sealed to built-in integer and boolean types.
 
+## Model checking
+
+The integration test `tests/loom_slot.rs` explores interleavings of the reader-pin / BUSY-writer handshake with Loom. It checks that a writer waits for pinned readers before mutating a slot value and that a reader rechecks slot state after acquiring its pin.
+
+This is a bounded model of the synchronization protocol, not a formal proof of every production method or every possible execution. Production tests, stress tests, and memory-order review remain required.
+
 ## Concurrency and memory model
 
 - Per-slot atomic ownership; conflicting operations may spin on `BUSY`. The implementation is not lock-free.
