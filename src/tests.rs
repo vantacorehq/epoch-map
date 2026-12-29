@@ -1,3 +1,14 @@
+
+static STATIC_MAP: EpochMap<u64, u64, 16> = EpochMap::new();
+
+#[test]
+fn const_static_storage_works_without_a_heap_constructor() {
+    STATIC_MAP.try_clear().unwrap();
+    assert_eq!(STATIC_MAP.try_insert(0x51, 0xA7), Ok(None));
+    assert_eq!(STATIC_MAP.get(&0x51), Some(0xA7));
+    assert_eq!(STATIC_MAP.remove(&0x51), Some(0xA7));
+    assert_eq!(STATIC_MAP.try_advance_and_reclaim(), 1);
+}
 extern crate std;
 
 use super::{EpochMap, MapBusy, MapFull};
