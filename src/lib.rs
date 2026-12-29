@@ -130,6 +130,20 @@ impl fmt::Display for MapFull {
     }
 }
 
+/// Cache-line isolation for independently contended atomics.
+#[repr(align(64))]
+struct CachePadded<T>(T);
+
+impl<T> CachePadded<T> {
+    const fn new(value: T) -> Self { Self(value) }
+}
+
+impl<T> core::ops::Deref for CachePadded<T> {
+    type Target = T;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+
+#[repr(align(64))]
 struct Slot {
     state: AtomicU64,
     readers: AtomicUsize,
@@ -206,13 +220,13 @@ impl Drop for BusyGuard<'_> {
 
 pub struct EpochMap<K, V, const N: usize> {
     slots: Box<[Slot]>,
-    epoch_global: AtomicU64,
-    epoch_locals: [AtomicU64; MAX_THREADS],
-    reclaiming: AtomicBool,
-    insert_locks: [AtomicBool; INSERT_SHARDS],
-    active_ops: AtomicUsize,
-    retired_count: AtomicUsize,
-    live_count: AtomicUsize,
+    epoch_global: CachePadded<AtomicU64>,
+    epoch_locals: [CachePadded<AtomicU64>; MAX_THREADS],
+    reclaiming: CachePadded<AtomicBool>,
+    insert_locks: [CachePadded<AtomicBool>; INSERT_SHARDS],
+    active_ops: CachePadded<AtomicUsize>,
+    retired_count: CachePadded<AtomicUsize>,
+    live_count: CachePadded<AtomicUsize>,
     _marker: PhantomData<fn() -> (K, V)>,
 }
 
@@ -255,13 +269,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let slots: Box<[Slot]> = (0..N).map(|_| Slot::new()).collect();
         Self {
             slots,
-            epoch_global: AtomicU64::new(1),
-            epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
-            reclaiming: AtomicBool::new(false),
-            insert_locks: core::array::from_fn(|_| AtomicBool::new(false)),
-            active_ops: AtomicUsize::new(0),
-            retired_count: AtomicUsize::new(0),
-            live_count: AtomicUsize::new(0),
+            epoch_global: CachePadded::new(AtomicU64::new(1)),
+            epoch_locals: core::array::from_fn(|_| CachePadded::new(AtomicU64::new(0))),
+            reclaiming: CachePadded::new(AtomicBool::new(false)),
+            insert_locks: core::array::from_fn(|_| CachePadded::new(AtomicBool::new(false))),
+            active_ops: CachePadded::new(AtomicUsize::new(0)),
+            retired_count: CachePadded::new(AtomicUsize::new(0)),
+            live_count: CachePadded::new(AtomicUsize::new(0)),
             _marker: PhantomData,
         }
     }
