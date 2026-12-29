@@ -52,33 +52,6 @@ Use `try_insert`, `try_get_or_insert`, and `try_get_or_insert_with` when capacit
 - `pin(tid)` is an RAII batch registration. Overlapping batches must use distinct ids below `MAX_THREADS`; duplicate active ids panic.
 - Manual `enter` / `exit` registration is available when the caller manages the lifecycle directly.
 
-## Bounded lookup
-
-For callers that cannot tolerate an internal spin on a contended slot, use
-`try_get_bounded`. It performs at most one pass over the table and returns an
-explicit contention outcome:
-
-```rust
-use epoch_map::{EpochMap, LookupResult};
-
-let map = EpochMap::<u64, u64, 1024>::new();
-map.insert(7, 91);
-
-match map.try_get_bounded(&7) {
-    LookupResult::Found(value) => assert_eq!(value, 91),
-    LookupResult::NotFound => unreachable!("key was inserted"),
-    LookupResult::Busy => {
-        // Apply an application-defined retry, fallback, or overload policy.
-    }
-}
-```
-
-`Busy` is not equivalent to `NotFound`: the lookup encountered a slot or
-reclamation transition and did not establish absence. This API bounds
-algorithmic attempts, not wall-clock latency or scheduler delay. Existing
-`get` remains the convenience API and may spin while a conflicting slot is
-being modified.
-
 ## Bounded operations
 
 The bounded API reports contention instead of spinning internally:
