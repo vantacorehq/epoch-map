@@ -23,5 +23,5 @@ jobs:
           cargo kani setup
       - name: Prove bounded map invariants
         run: |
-          cargo kani --harness bounded_insert_replace_remove_preserves_observable_state
-          cargo kani --harness bounded_collision_chain_survives_tombstone_and_reclaims_when_empty
+          cargo kani --tests --harness bounded_insert_replace_remove_preserves_observable_state
+          cargo kani --tests --harness bounded_collision_chain_survives_tombstone_and_reclaims_when_empty
