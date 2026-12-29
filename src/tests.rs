@@ -966,7 +966,6 @@ fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
     assert_eq!(map.try_advance_and_reclaim(), 0);
 }
 
-
 #[test]
 fn bounded_lookup_reports_found_and_absent_without_spinning() {
     let map = EpochMap::<u64, u64, 32>::new();
@@ -1061,9 +1060,7 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
 
     'search: for first in 0..256u64 {
         for second in first + 1..512u64 {
-            if EpochMap::<u64, u64, 32>::start(first)
-                == EpochMap::<u64, u64, 32>::start(second)
-            {
+            if EpochMap::<u64, u64, 32>::start(first) == EpochMap::<u64, u64, 32>::start(second) {
                 pair = Some((first, second));
                 break 'search;
             }
@@ -1077,8 +1074,7 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
 
     let third = (512..4096u64)
         .find(|candidate| {
-            EpochMap::<u64, u64, 32>::start(*candidate)
-                == EpochMap::<u64, u64, 32>::start(first)
+            EpochMap::<u64, u64, 32>::start(*candidate) == EpochMap::<u64, u64, 32>::start(first)
                 && *candidate != first
                 && *candidate != second
         })
@@ -1091,7 +1087,6 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
     assert_eq!(map.len(), 2);
     assert_eq!(map.retired(), 0);
 }
-
 
 #[test]
 fn bounded_remove_handles_present_absent_and_repeated_removal() {
@@ -1112,7 +1107,10 @@ fn bounded_remove_preserves_value_when_readers_are_pinned() {
     map.slots[index].readers.store(1, Ordering::SeqCst);
 
     assert_eq!(map.try_remove_bounded(&21), RemoveResult::Busy);
-    assert_eq!(map.slots[index].state.load(Ordering::SeqCst), super::OCCUPIED);
+    assert_eq!(
+        map.slots[index].state.load(Ordering::SeqCst),
+        super::OCCUPIED
+    );
     map.slots[index].readers.store(0, Ordering::SeqCst);
     assert_eq!(map.get(&21), Some(210));
     assert_eq!(map.len(), 1);
