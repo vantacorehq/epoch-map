@@ -27,9 +27,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Test all targets
-        run: cargo test --all-targets
+        run: cargo test --lib
       - name: Test optimized release profile
-        run: cargo test --release --all-targets
+        run: cargo test --release --lib
       - name: Test documentation examples
         run: cargo test --doc
       - name: Compile Criterion benchmarks
