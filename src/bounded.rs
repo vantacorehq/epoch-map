@@ -175,6 +175,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         return InsertResult::Busy;
                     }
 
+                    if expected == TOMBSTONE && target_slot.key.load(Ordering::Relaxed) != kw {
+                        target_slot.state.store(TOMBSTONE, Ordering::SeqCst);
+                        return InsertResult::Busy;
+                    }
+
                     target_slot.key.store(kw, Ordering::Relaxed);
                     target_slot.value.store(vw, Ordering::Relaxed);
                     target_slot.state.store(OCCUPIED, Ordering::SeqCst);
@@ -199,6 +204,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         return InsertResult::Busy;
                     }
 
+                    // The slot may have been removed and reused by an inserter
+                    // with a different probe origin between the key load and CAS.
+                    if slot.key.load(Ordering::Relaxed) != kw {
+                        slot.state.store(OCCUPIED, Ordering::SeqCst);
+                        continue;
+                    }
+
                     if slot.readers.load(Ordering::SeqCst) != 0 {
                         slot.state.store(OCCUPIED, Ordering::SeqCst);
                         return InsertResult::Busy;
@@ -217,6 +229,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                             .is_err()
                         {
                             return InsertResult::Busy;
+                        }
+
+                        // A different probe chain may have reused this tombstone
+                        // after the initial key read. Never publish under its key.
+                        if slot.key.load(Ordering::Relaxed) != kw {
+                            slot.state.store(TOMBSTONE, Ordering::SeqCst);
+                            continue;
                         }
 
                         slot.value.store(vw, Ordering::Relaxed);
@@ -241,6 +260,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                 .compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
             {
+                return InsertResult::Busy;
+            }
+
+            if slot.key.load(Ordering::Relaxed) != kw {
+                slot.state.store(TOMBSTONE, Ordering::SeqCst);
                 return InsertResult::Busy;
             }
 
@@ -293,6 +317,13 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                         .is_err()
                     {
                         return RemoveResult::Busy;
+                    }
+
+                    // Revalidate ownership after acquiring the writer state:
+                    // another probe chain may have reused the slot in between.
+                    if slot.key.load(Ordering::Relaxed) != kw {
+                        slot.state.store(OCCUPIED, Ordering::SeqCst);
+                        continue;
                     }
 
                     if slot.readers.load(Ordering::SeqCst) != 0 {
