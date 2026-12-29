@@ -7,9 +7,9 @@
 //!
 //! ## Highlights
 //!
-//! - **100% safe Rust**, `no_std` + `alloc` (optional `std` feature for convenience).
+//! - **100% safe Rust**, `no_std` with inline fixed-capacity storage (optional `std` feature).
 //! - Zero runtime dependencies.
-//! - Table allocated **once** in `new()`; no further allocations on the hot path.
+//! - No heap allocation: slots and coordination state are stored inline in the map.
 //! - Shared per-slot reader pins, exclusive BUSY writers, and sharded insertion gates.
 //! - Keys & values are machine words (implement [`Word`]).
 //! - Open addressing + linear probing, power-of-two capacity.
@@ -59,9 +59,6 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
-
-use alloc::boxed::Box;
 use core::fmt;
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -139,7 +136,7 @@ struct Slot {
 
 impl Slot {
     #[inline]
-    fn new() -> Self {
+    const fn new() -> Self {
         Slot {
             state: AtomicU64::new(EMPTY),
             readers: AtomicUsize::new(0),
@@ -205,7 +202,7 @@ impl Drop for BusyGuard<'_> {
 }
 
 pub struct EpochMap<K, V, const N: usize> {
-    slots: Box<[Slot]>,
+    slots: [Slot; N],
     epoch_global: AtomicU64,
     epoch_locals: [AtomicU64; MAX_THREADS],
     reclaiming: AtomicBool,
@@ -247,18 +244,19 @@ impl<K: Word, V: Word, const N: usize> Default for EpochMap<K, V, N> {
 
 impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Creates an empty map. Panics if `N` is not a power of two.
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         assert!(
             N.is_power_of_two() && N > 0,
             "capacity must be a power of two"
         );
-        let slots: Box<[Slot]> = (0..N).map(|_| Slot::new()).collect();
         Self {
-            slots,
+            // Inline const repetition constructs every atomic slot at compile time.
+            // The caller chooses the storage location (e.g. a static item).
+            slots: [const { Slot::new() }; N],
             epoch_global: AtomicU64::new(1),
-            epoch_locals: core::array::from_fn(|_| AtomicU64::new(0)),
+            epoch_locals: [const { AtomicU64::new(0) }; MAX_THREADS],
             reclaiming: AtomicBool::new(false),
-            insert_locks: core::array::from_fn(|_| AtomicBool::new(false)),
+            insert_locks: [const { AtomicBool::new(false) }; INSERT_SHARDS],
             active_ops: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
             live_count: AtomicUsize::new(0),
