@@ -1,6 +1,6 @@
 extern crate std;
 
-use super::{EpochMap, InsertResult, LookupResult, MapBusy, MapFull, BUSY, EMPTY};
+use super::{EpochMap, InsertResult, LookupResult, MapBusy, MapFull, RemoveResult, BUSY, EMPTY};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -1089,5 +1089,32 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
     assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
     assert_eq!(map.try_get_bounded(&first), LookupResult::NotFound);
     assert_eq!(map.len(), 2);
+    assert_eq!(map.retired(), 0);
+}
+
+
+#[test]
+fn bounded_remove_handles_present_absent_and_repeated_removal() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(12, 120), InsertResult::Inserted);
+    assert_eq!(map.try_remove_bounded(&12), RemoveResult::Removed(120));
+    assert_eq!(map.try_remove_bounded(&12), RemoveResult::NotFound);
+    assert_eq!(map.try_remove_bounded(&13), RemoveResult::NotFound);
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.retired(), 1);
+}
+
+#[test]
+fn bounded_remove_preserves_value_when_readers_are_pinned() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(21, 210), InsertResult::Inserted);
+    let index = EpochMap::<u64, u64, 16>::start(21);
+    map.slots[index].readers.store(1, Ordering::SeqCst);
+
+    assert_eq!(map.try_remove_bounded(&21), RemoveResult::Busy);
+    assert_eq!(map.slots[index].state.load(Ordering::SeqCst), super::OCCUPIED);
+    map.slots[index].readers.store(0, Ordering::SeqCst);
+    assert_eq!(map.get(&21), Some(210));
+    assert_eq!(map.len(), 1);
     assert_eq!(map.retired(), 0);
 }
