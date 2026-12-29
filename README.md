@@ -6,7 +6,7 @@
 </p>
 A fixed-capacity concurrent hash map for Rust systems that need bounded storage and explicit reclamation.
 
-`epoch-map` is a `no_std` map with no runtime dependencies and no heap allocation. Slot storage and coordination atomics live inline in the map; `EpochMap::new()` is `const`, so callers can place instances in static storage. The implementation uses safe Rust and forbids unsafe code.
+`epoch-map` is a `no_std`-compatible map with no runtime dependencies and no heap allocation. Slot storage and coordination atomics live inline in the map; `EpochMap::new()` is `const`, so callers can place instances in static storage. The implementation uses safe Rust and forbids unsafe code.
 
 ## Design
 
