@@ -257,7 +257,6 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     }
 }
 
-
 impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
     /// Attempts to remove one key without spinning.
     ///
