@@ -965,3 +965,23 @@ fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
     assert_eq!(output, [Some(10), None, None]);
     assert_eq!(map.try_advance_and_reclaim(), 0);
 }
+
+
+#[test]
+fn bounded_lookup_reports_found_and_absent_without_spinning() {
+    let map = EpochMap::<u64, u64, 32>::new();
+    map.insert(7, 91);
+    assert_eq!(map.try_get_bounded(&7), LookupResult::Found(91));
+    assert_eq!(map.try_get_bounded(&8), LookupResult::NotFound);
+}
+
+#[test]
+fn bounded_lookup_reports_slot_contention_explicitly() {
+    let map = EpochMap::<u64, u64, 32>::new();
+    let key = 17u64;
+    let index = EpochMap::<u64, u64, 32>::start(key);
+    map.slots[index].state.store(BUSY, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&key), LookupResult::Busy);
+    map.slots[index].state.store(EMPTY, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&key), LookupResult::NotFound);
+}
