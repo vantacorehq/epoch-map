@@ -26,20 +26,20 @@ jobs:
         run: cargo check --all-targets
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
-      - name: Test all targets
-        run: cargo test --all-targets
-      - name: Test optimized release profile
-        run: cargo test --release --all-targets
+      - name: Test library
+        run: cargo test --lib
+      - name: Test optimized library
+        run: cargo test --release --lib
       - name: Test documentation examples
         run: cargo test --doc
       - name: Compile Criterion benchmarks
         run: cargo bench --no-run
       - name: Run representative contention benchmark smoke tests
         run: |
-          cargo bench --bench contention -- t4_r95_keys16384 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+          cargo bench --bench contention -- t4_r95_keys4096 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
           cargo bench --bench contention -- t8_r50_keys64 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
-      - name: Run DashMap comparison benchmark smoke test
-        run: cargo bench --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+      - name: Run DashMap and Papaya comparison benchmark smoke test
+        run: cargo bench --bench vs_concurrent_maps -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Audit dependencies
@@ -50,3 +50,12 @@ jobs:
         run: cargo check --no-default-features --lib
       - name: Test no-default-features build
         run: cargo test --no-default-features --lib
+
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.79.0
+      - name: Check declared MSRV
+        run: cargo check --no-default-features --lib

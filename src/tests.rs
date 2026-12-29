@@ -1,11 +1,22 @@
 extern crate std;
 
-use super::{EpochMap, MapBusy, MapFull};
+use super::{EpochMap, InsertResult, LookupResult, MapBusy, MapFull, RemoveResult, BUSY, EMPTY};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::vec;
 use std::vec::Vec;
+
+static STATIC_MAP: EpochMap<u64, u64, 16> = EpochMap::new();
+
+#[test]
+fn const_static_storage_works_without_a_heap_constructor() {
+    STATIC_MAP.try_clear().unwrap();
+    assert_eq!(STATIC_MAP.try_insert(0x51, 0xA7), Ok(None));
+    assert_eq!(STATIC_MAP.get(&0x51), Some(0xA7));
+    assert_eq!(STATIC_MAP.remove(&0x51), Some(0xA7));
+    assert_eq!(STATIC_MAP.try_advance_and_reclaim(), 1);
+}
 
 #[test]
 fn basic_insert_get_remove() {
@@ -964,4 +975,371 @@ fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
 
     assert_eq!(output, [Some(10), None, None]);
     assert_eq!(map.try_advance_and_reclaim(), 0);
+}
+
+#[test]
+fn bounded_lookup_reports_found_and_absent_without_spinning() {
+    let map = EpochMap::<u64, u64, 32>::new();
+    map.insert(7, 91);
+    assert_eq!(map.try_get_bounded(&7), LookupResult::Found(91));
+    assert_eq!(map.try_get_bounded(&8), LookupResult::NotFound);
+}
+
+#[test]
+fn bounded_lookup_reports_slot_contention_explicitly() {
+    let map = EpochMap::<u64, u64, 32>::new();
+    let key = 17u64;
+    let index = EpochMap::<u64, u64, 32>::start(key);
+    map.slots[index].state.store(BUSY, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&key), LookupResult::Busy);
+    map.slots[index].state.store(EMPTY, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&key), LookupResult::NotFound);
+}
+
+#[test]
+fn bounded_insert_handles_insert_replace_remove_and_tombstone_reuse() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(5, 10), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(5, 11), InsertResult::Replaced(10));
+    assert_eq!(map.try_get_bounded(&5), LookupResult::Found(11));
+    assert_eq!(map.remove(&5), Some(11));
+    assert_eq!(map.try_insert_bounded(5, 12), InsertResult::Inserted);
+    assert_eq!(map.try_get_bounded(&5), LookupResult::Found(12));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
+fn bounded_insert_distinguishes_full_from_contention() {
+    let map = EpochMap::<u64, u64, 4>::new();
+    for key in 0..4u64 {
+        assert_eq!(
+            map.try_insert_bounded(key, key + 100),
+            InsertResult::Inserted
+        );
+    }
+    assert_eq!(map.try_insert_bounded(100, 200), InsertResult::Full);
+
+    let contended = EpochMap::<u64, u64, 4>::new();
+    let key = 9u64;
+    let index = EpochMap::<u64, u64, 4>::start(key);
+    contended.slots[index].state.store(BUSY, Ordering::SeqCst);
+    assert_eq!(contended.try_insert_bounded(key, 1), InsertResult::Busy);
+    contended.slots[index].state.store(EMPTY, Ordering::SeqCst);
+}
+
+#[test]
+fn bounded_insert_returns_busy_when_its_shard_is_contended() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    let shard = EpochMap::<u64, u64, 16>::start(3) % super::INSERT_SHARDS;
+    map.insert_locks[shard].store(true, Ordering::Release);
+    assert_eq!(map.try_insert_bounded(3, 30), InsertResult::Busy);
+    map.insert_locks[shard].store(false, Ordering::Release);
+}
+
+#[test]
+fn bounded_insert_does_not_mutate_while_readers_are_pinned() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(41, 100), InsertResult::Inserted);
+    let index = EpochMap::<u64, u64, 16>::start(41);
+    map.slots[index].readers.store(1, Ordering::SeqCst);
+
+    assert_eq!(map.try_insert_bounded(41, 200), InsertResult::Busy);
+    assert_eq!(
+        map.slots[index].state.load(Ordering::SeqCst),
+        super::OCCUPIED
+    );
+    map.slots[index].readers.store(0, Ordering::SeqCst);
+    assert_eq!(map.get(&41), Some(100));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn bounded_operations_report_reclamation_gate_contention() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    map.reclaiming.store(true, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&1), LookupResult::Busy);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Busy);
+    map.reclaiming.store(false, Ordering::SeqCst);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Inserted);
+}
+
+#[test]
+fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
+    let map = EpochMap::<u64, u64, 32>::new();
+    let mut pair = None;
+
+    'search: for first in 0..256u64 {
+        for second in first + 1..512u64 {
+            if EpochMap::<u64, u64, 32>::start(first) == EpochMap::<u64, u64, 32>::start(second) {
+                pair = Some((first, second));
+                break 'search;
+            }
+        }
+    }
+
+    let (first, second) = pair.expect("finite key search must find a collision");
+    assert_eq!(map.try_insert_bounded(first, 10), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(second, 20), InsertResult::Inserted);
+    assert_eq!(map.remove(&first), Some(10));
+    // An existing key beyond a tombstone must be replaced in place; inserting
+    // into the earlier tombstone would create a duplicate key in the probe chain.
+    assert_eq!(
+        map.try_insert_bounded(second, 21),
+        InsertResult::Replaced(20)
+    );
+    assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
+
+    let third = (512..4096u64)
+        .find(|candidate| {
+            EpochMap::<u64, u64, 32>::start(*candidate) == EpochMap::<u64, u64, 32>::start(first)
+                && *candidate != first
+                && *candidate != second
+        })
+        .expect("finite key search must find a third colliding key");
+
+    assert_eq!(map.try_insert_bounded(third, 30), InsertResult::Inserted);
+    assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
+    assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
+    assert_eq!(map.try_get_bounded(&first), LookupResult::NotFound);
+
+    // Removing a key behind a tombstone must not truncate the probe chain.
+    assert_eq!(map.try_remove_bounded(&second), RemoveResult::Removed(21));
+    assert_eq!(map.try_get_bounded(&second), LookupResult::NotFound);
+    assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 1);
+}
+
+#[test]
+fn bounded_remove_handles_present_absent_and_repeated_removal() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(12, 120), InsertResult::Inserted);
+    assert_eq!(map.try_remove_bounded(&12), RemoveResult::Removed(120));
+    assert_eq!(map.try_remove_bounded(&12), RemoveResult::NotFound);
+    assert_eq!(map.try_remove_bounded(&13), RemoveResult::NotFound);
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.retired(), 1);
+}
+
+#[test]
+fn bounded_remove_preserves_value_when_readers_are_pinned() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(21, 210), InsertResult::Inserted);
+    let index = EpochMap::<u64, u64, 16>::start(21);
+    map.slots[index].readers.store(1, Ordering::SeqCst);
+
+    assert_eq!(map.try_remove_bounded(&21), RemoveResult::Busy);
+    assert_eq!(
+        map.slots[index].state.load(Ordering::SeqCst),
+        super::OCCUPIED
+    );
+    map.slots[index].readers.store(0, Ordering::SeqCst);
+    assert_eq!(map.get(&21), Some(210));
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.retired(), 0);
+}
+
+#[test]
+fn bounded_operations_survive_parallel_disjoint_key_workloads() {
+    let map = Arc::new(EpochMap::<u64, u64, 256>::new());
+    let mut workers = Vec::new();
+
+    for worker in 0..4u64 {
+        let map = Arc::clone(&map);
+        workers.push(thread::spawn(move || {
+            for offset in 0..32u64 {
+                let key = worker * 32 + offset;
+                let mut inserted = false;
+                for _ in 0..100_000 {
+                    match map.try_insert_bounded(key, key ^ 0x5a5a) {
+                        InsertResult::Inserted => {
+                            inserted = true;
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Replaced(_) => panic!("disjoint key unexpectedly existed"),
+                        InsertResult::Full => panic!("capacity unexpectedly exhausted"),
+                    }
+                }
+                assert!(
+                    inserted,
+                    "bounded insertion retry budget exhausted for {key}"
+                );
+
+                let mut found = false;
+                for _ in 0..100_000 {
+                    match map.try_get_bounded(&key) {
+                        LookupResult::Found(value) => {
+                            assert_eq!(value, key ^ 0x5a5a);
+                            found = true;
+                            break;
+                        }
+                        LookupResult::Busy => thread::yield_now(),
+                        LookupResult::NotFound => thread::yield_now(),
+                    }
+                }
+                assert!(found, "bounded lookup retry budget exhausted for {key}");
+            }
+        }));
+    }
+
+    for worker in workers {
+        worker.join().expect("bounded worker panicked");
+    }
+
+    assert_eq!(map.len(), 128);
+    for key in 0..128u64 {
+        assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key ^ 0x5a5a));
+    }
+}
+
+#[test]
+fn bounded_replacement_never_exposes_a_missing_value_to_concurrent_readers() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    assert_eq!(map.try_insert_bounded(1, 0), InsertResult::Inserted);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let missing = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+
+    for _ in 0..3 {
+        let map = Arc::clone(&map);
+        let stop = Arc::clone(&stop);
+        let missing = Arc::clone(&missing);
+        readers.push(thread::spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                match map.try_get_bounded(&1) {
+                    LookupResult::Found(_) | LookupResult::Busy => {}
+                    LookupResult::NotFound => {
+                        missing.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+
+    for value in 1..20_001u64 {
+        let mut replaced = false;
+        for _ in 0..100_000 {
+            match map.try_insert_bounded(1, value) {
+                InsertResult::Replaced(_) => {
+                    replaced = true;
+                    break;
+                }
+                InsertResult::Busy => thread::yield_now(),
+                InsertResult::Inserted => panic!("existing key was unexpectedly reinserted"),
+                InsertResult::Full => panic!("single-key map reported full"),
+            }
+        }
+        assert!(replaced, "replacement retry budget exhausted at {value}");
+    }
+
+    stop.store(true, Ordering::Release);
+    for reader in readers {
+        reader.join().expect("reader worker panicked");
+    }
+
+    assert!(!missing.load(Ordering::Acquire));
+    assert_eq!(map.try_get_bounded(&1), LookupResult::Found(20_000));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn bounded_operations_keep_keys_and_values_consistent_across_probe_origins() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    let mut key_at_16 = Vec::new();
+    let mut key_at_17 = None;
+
+    for key in 0..100_000u64 {
+        match EpochMap::<u64, u64, 64>::start(key) {
+            16 if key_at_16.len() < 2 => key_at_16.push(key),
+            17 if key_at_17.is_none() => key_at_17 = Some(key),
+            _ => {}
+        }
+        if key_at_16.len() == 2 && key_at_17.is_some() {
+            break;
+        }
+    }
+
+    let blocker = key_at_16[0];
+    let moving = key_at_16[1];
+    let other = key_at_17.expect("must find a key for adjacent probe origin");
+
+    assert_eq!(map.try_insert_bounded(blocker, 7), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(other, 1_000), InsertResult::Inserted);
+
+    let first = {
+        let map = Arc::clone(&map);
+        thread::spawn(move || {
+            for iteration in 0..10_000u64 {
+                let value = 1_000 + iteration;
+                loop {
+                    match map.try_insert_bounded(other, value) {
+                        InsertResult::Inserted => break,
+                        InsertResult::Replaced(old) => {
+                            assert!((1_000..11_000).contains(&old));
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Full => panic!("unexpected full map"),
+                    }
+                }
+
+                loop {
+                    match map.try_remove_bounded(&other) {
+                        RemoveResult::Removed(old) => {
+                            assert!((1_000..11_000).contains(&old));
+                            break;
+                        }
+                        RemoveResult::NotFound => break,
+                        RemoveResult::Busy => thread::yield_now(),
+                    }
+                }
+            }
+        })
+    };
+
+    let second = {
+        let map = Arc::clone(&map);
+        thread::spawn(move || {
+            for iteration in 0..10_000u64 {
+                let value = 20_000 + iteration;
+                loop {
+                    match map.try_insert_bounded(moving, value) {
+                        InsertResult::Inserted => break,
+                        InsertResult::Replaced(old) => {
+                            assert!((20_000..30_000).contains(&old));
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Full => panic!("unexpected full map"),
+                    }
+                }
+
+                loop {
+                    match map.try_remove_bounded(&moving) {
+                        RemoveResult::Removed(old) => {
+                            assert!((20_000..30_000).contains(&old));
+                            break;
+                        }
+                        RemoveResult::NotFound => break,
+                        RemoveResult::Busy => thread::yield_now(),
+                    }
+                }
+            }
+        })
+    };
+
+    first.join().expect("first probe-origin worker panicked");
+    second.join().expect("second probe-origin worker panicked");
+
+    assert_eq!(map.get(&blocker), Some(7));
+    if let Some(value) = map.get(&other) {
+        assert!((1_000..11_000).contains(&value));
+    }
+    if let Some(value) = map.get(&moving) {
+        assert!((20_000..30_000).contains(&value));
+    }
 }
