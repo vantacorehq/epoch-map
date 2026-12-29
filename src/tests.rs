@@ -1,11 +1,21 @@
 extern crate std;
 
-use super::{EpochMap, MapBusy, MapFull};
+use super::{CachePadded, EpochMap, MapBusy, MapFull, Slot};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::vec;
 use std::vec::Vec;
+
+#[test]
+fn hot_slots_and_control_words_are_cacheline_aligned() {
+    assert_eq!(std::mem::align_of::<Slot>(), 64);
+    assert_eq!(std::mem::size_of::<Slot>() % 64, 0);
+    assert_eq!(
+        std::mem::align_of::<CachePadded<core::sync::atomic::AtomicU64>>(),
+        64
+    );
+}
 
 #[test]
 fn basic_insert_get_remove() {
