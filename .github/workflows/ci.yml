@@ -50,7 +50,7 @@ jobs:
       - name: Audit dependencies
         run: cargo audit --deny warnings
       - name: Commit initial Cargo lockfile
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           if [[ -f Cargo.lock ]] && ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
