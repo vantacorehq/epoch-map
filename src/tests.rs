@@ -991,5 +991,3 @@ fn batched_removal_amortizes_gate_and_preserves_tombstone_accounting() {
     assert_eq!(map.retired(), 0);
     assert_eq!(map.len(), 3);
 }
-
-}
