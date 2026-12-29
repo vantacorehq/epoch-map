@@ -986,7 +986,6 @@ fn bounded_lookup_reports_slot_contention_explicitly() {
     assert_eq!(map.try_get_bounded(&key), LookupResult::NotFound);
 }
 
-
 #[test]
 fn bounded_insert_handles_insert_replace_remove_and_tombstone_reuse() {
     let map = EpochMap::<u64, u64, 16>::new();
@@ -1004,7 +1003,10 @@ fn bounded_insert_handles_insert_replace_remove_and_tombstone_reuse() {
 fn bounded_insert_distinguishes_full_from_contention() {
     let map = EpochMap::<u64, u64, 4>::new();
     for key in 0..4u64 {
-        assert_eq!(map.try_insert_bounded(key, key + 100), InsertResult::Inserted);
+        assert_eq!(
+            map.try_insert_bounded(key, key + 100),
+            InsertResult::Inserted
+        );
     }
     assert_eq!(map.try_insert_bounded(100, 200), InsertResult::Full);
 
@@ -1025,7 +1027,6 @@ fn bounded_insert_returns_busy_when_its_shard_is_contended() {
     map.insert_locks[shard].store(false, Ordering::Release);
 }
 
-
 #[test]
 fn bounded_insert_does_not_mutate_while_readers_are_pinned() {
     let map = EpochMap::<u64, u64, 16>::new();
@@ -1034,7 +1035,10 @@ fn bounded_insert_does_not_mutate_while_readers_are_pinned() {
     map.slots[index].readers.store(1, Ordering::SeqCst);
 
     assert_eq!(map.try_insert_bounded(41, 200), InsertResult::Busy);
-    assert_eq!(map.slots[index].state.load(Ordering::SeqCst), super::OCCUPIED);
+    assert_eq!(
+        map.slots[index].state.load(Ordering::SeqCst),
+        super::OCCUPIED
+    );
     map.slots[index].readers.store(0, Ordering::SeqCst);
     assert_eq!(map.get(&41), Some(100));
     assert_eq!(map.len(), 1);
@@ -1050,11 +1054,11 @@ fn bounded_operations_report_reclamation_gate_contention() {
     assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Inserted);
 }
 
-
 #[test]
 fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
     let map = EpochMap::<u64, u64, 32>::new();
     let mut pair = None;
+
     'search: for first in 0..256u64 {
         for second in first + 1..512u64 {
             if EpochMap::<u64, u64, 32>::start(first)
@@ -1065,16 +1069,21 @@ fn bounded_insert_reuses_earlier_tombstone_without_duplicating_later_key() {
             }
         }
     }
+
     let (first, second) = pair.expect("finite key search must find a collision");
     assert_eq!(map.try_insert_bounded(first, 10), InsertResult::Inserted);
     assert_eq!(map.try_insert_bounded(second, 20), InsertResult::Inserted);
     assert_eq!(map.remove(&first), Some(10));
 
     let third = (512..4096u64)
-        .find(|candidate| EpochMap::<u64, u64, 32>::start(*candidate)
-            == EpochMap::<u64, u64, 32>::start(first)
-            && *candidate != first && *candidate != second)
+        .find(|candidate| {
+            EpochMap::<u64, u64, 32>::start(*candidate)
+                == EpochMap::<u64, u64, 32>::start(first)
+                && *candidate != first
+                && *candidate != second
+        })
         .expect("finite key search must find a third colliding key");
+
     assert_eq!(map.try_insert_bounded(third, 30), InsertResult::Inserted);
     assert_eq!(map.try_get_bounded(&second), LookupResult::Found(20));
     assert_eq!(map.try_get_bounded(&third), LookupResult::Found(30));
