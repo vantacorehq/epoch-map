@@ -12,8 +12,8 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const CAP: usize = 1 << 14; // 16384: avoid multi-megabyte inline stack objects
-const OPS: usize = 8_000; // Keep the distinct-key workload within fixed capacity
+const CAP: usize = 1 << 12; // 4096: keep all inline maps within small runner stacks
+const OPS: usize = 4_000; // Keep the distinct-key workload within fixed capacity
 const THREADS: usize = 4;
 
 fn measure_parallel<F>(threads: usize, workload: F) -> Duration
