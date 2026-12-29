@@ -24,9 +24,12 @@ fn seeded_state_machine_matches_reference_model() {
         let value = next(&mut seed);
         match next(&mut seed) % 5 {
             0 | 1 => {
-                let expected = reference.insert(key, value);
-                let actual = map.try_insert(key, value);
-                assert_eq!(actual, Ok(expected), "insert mismatch at step {step}");
+                if reference.contains_key(&key) || reference.len() < CAPACITY {
+                    let expected = reference.insert(key, value);
+                    assert_eq!(map.try_insert(key, value), Ok(expected), "insert mismatch at step {step}");
+                } else {
+                    assert_eq!(map.try_insert(key, value), Err(MapFull), "full-table mismatch at step {step}");
+                }
             }
             2 => {
                 let expected = reference.remove(&key);
@@ -37,10 +40,14 @@ fn seeded_state_machine_matches_reference_model() {
                 assert_eq!(map.get(&key), reference.get(&key).copied(), "get mismatch at step {step}");
             }
             _ => {
-                let expected = reference.get(&key).copied();
-                let actual = map.get_or_insert(key, value);
-                assert_eq!(actual, expected.unwrap_or(value), "get_or_insert mismatch at step {step}");
-                reference.entry(key).or_insert(value);
+                if let Some(&expected) = reference.get(&key) {
+                    assert_eq!(map.try_get_or_insert(key, value), Ok(expected), "existing-key mismatch at step {step}");
+                } else if reference.len() < CAPACITY {
+                    assert_eq!(map.try_get_or_insert(key, value), Ok(value), "insert-if-absent mismatch at step {step}");
+                    reference.insert(key, value);
+                } else {
+                    assert_eq!(map.try_get_or_insert(key, value), Err(MapFull), "full get-or-insert mismatch at step {step}");
+                }
             }
         }
 
@@ -58,14 +65,5 @@ fn seeded_state_machine_matches_reference_model() {
     assert_eq!(map.len(), reference.len());
     for (&key, &value) in &reference {
         assert_eq!(map.get(&key), Some(value));
-    }
-
-    // A failed capacity insertion must not mutate any existing key/value.
-    if reference.len() == CAPACITY {
-        let absent = (0..u64::MAX).find(|candidate| !reference.contains_key(candidate)).unwrap();
-        assert_eq!(map.try_insert(absent, 0), Err(MapFull));
-        for (&key, &value) in &reference {
-            assert_eq!(map.get(&key), Some(value));
-        }
     }
 }
