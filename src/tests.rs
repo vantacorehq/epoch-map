@@ -1,4 +1,3 @@
-
 static STATIC_MAP: EpochMap<u64, u64, 16> = EpochMap::new();
 
 #[test]
