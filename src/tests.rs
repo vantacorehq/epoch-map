@@ -18,7 +18,6 @@ fn const_static_storage_works_without_a_heap_constructor() {
     assert_eq!(STATIC_MAP.try_advance_and_reclaim(), 1);
 }
 
-
 #[test]
 fn basic_insert_get_remove() {
     let map = EpochMap::<u64, u64, 1024>::new();
