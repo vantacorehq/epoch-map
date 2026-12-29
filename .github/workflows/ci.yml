@@ -4,8 +4,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: epoch-map-ci
+  cancel-in-progress: true
 permissions:
-  contents: read
+  contents: write
 jobs:
   verify:
     strategy:
@@ -23,30 +26,49 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Compile all targets
-        run: cargo check --all-targets
+        run: cargo check --all-targets --locked
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test all targets
-        run: cargo test --all-targets
+        run: cargo test --all-targets --locked
       - name: Test optimized release profile
-        run: cargo test --release --all-targets
+        run: cargo test --release --all-targets --locked
       - name: Test documentation examples
-        run: cargo test --doc
+        run: cargo test --doc --locked
       - name: Compile Criterion benchmarks
-        run: cargo bench --no-run
+        run: cargo bench --no-run --locked
       - name: Run representative contention benchmark smoke tests
         run: |
-          cargo bench --bench contention -- t4_r95_keys16384 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
-          cargo bench --bench contention -- t8_r50_keys64 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+          cargo bench --locked --bench contention -- t4_r95_keys16384 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+          cargo bench --locked --bench contention -- t8_r50_keys64 --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Run DashMap comparison benchmark smoke test
-        run: cargo bench --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
+        run: cargo bench --locked --bench vs_dashmap -- --warm-up-time 1 --measurement-time 2 --sample-size 10 --noplot
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Audit dependencies
         run: |
-          cargo generate-lockfile
+          if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
           cargo audit --deny warnings
+      - name: Commit initial Cargo lockfile
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          if [[ -f Cargo.lock ]] && ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Cargo.lock
+            git commit -m "build: pin epoch-map dependency graph"
+            for attempt in 1 2 3; do
+              git fetch origin main
+              git rebase origin/main
+              if git push origin HEAD:main; then
+                break
+              fi
+              if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+              sleep 2
+            done
+          fi
       - name: Verify no-default-features build
-        run: cargo check --no-default-features --lib
+        run: cargo check --no-default-features --lib --locked
       - name: Test no-default-features build
-        run: cargo test --no-default-features --lib
+        run: cargo test --no-default-features --lib --locked
