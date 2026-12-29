@@ -136,7 +136,7 @@ struct Slot {
 
 impl Slot {
     #[inline]
-    fn new() -> Self {
+    const fn new() -> Self {
         Slot {
             state: AtomicU64::new(EMPTY),
             readers: AtomicUsize::new(0),
