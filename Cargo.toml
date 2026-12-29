@@ -25,6 +25,7 @@ codegen-units = 1
 dashmap = "6"
 criterion = { version = "0.5", features = ["html_reports"] }
 rand = "0.8"
+loom = "0.7"
 
 [[bench]]
 name = "contention"
