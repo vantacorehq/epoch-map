@@ -1,7 +1,9 @@
+#![cfg(kani)]
+
 use epoch_map::EpochMap;
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(256)]
 fn bounded_insert_replace_remove_preserves_observable_state() {
     let map = EpochMap::<u8, u8, 4>::new();
     let key: u8 = kani::any();
@@ -19,7 +21,7 @@ fn bounded_insert_replace_remove_preserves_observable_state() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(256)]
 fn bounded_collision_chain_survives_tombstone_and_reclaims_when_empty() {
     let map = EpochMap::<u8, u8, 4>::new();
     // 0 and 3 map to the same initial bucket for capacity four.
