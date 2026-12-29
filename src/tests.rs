@@ -1,6 +1,6 @@
 extern crate std;
 
-use super::{EpochMap, LookupResult, MapBusy, MapFull, BUSY, EMPTY};
+use super::{EpochMap, InsertResult, LookupResult, MapBusy, MapFull, BUSY, EMPTY};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
