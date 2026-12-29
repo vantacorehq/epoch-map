@@ -6,7 +6,7 @@
 </p>
 A fixed-capacity concurrent hash map for Rust systems that need bounded storage and explicit reclamation.
 
-`epoch-map` is a `no_std` + `alloc` map with no runtime dependencies. The table is allocated once; hot-path operations do not allocate. The implementation uses safe Rust and forbids unsafe code.
+`epoch-map` is a `no_std` + `alloc` map with no runtime dependencies. The table is allocated once; hot-path operations do not allocate. Slots and independently contended control atomics are isolated on 64-byte cache lines to reduce false sharing, trading a larger fixed memory footprint for less cache-line contention. The implementation uses safe Rust and forbids unsafe code.
 
 ## Design
 
