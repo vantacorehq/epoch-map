@@ -964,6 +964,7 @@ fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
 
     assert_eq!(output, [Some(10), None, None]);
     assert_eq!(map.try_advance_and_reclaim(), 0);
+}
 
 #[test]
 fn batched_removal_amortizes_gate_and_preserves_tombstone_accounting() {
