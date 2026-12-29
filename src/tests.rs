@@ -1116,3 +1116,55 @@ fn bounded_remove_preserves_value_when_readers_are_pinned() {
     assert_eq!(map.len(), 1);
     assert_eq!(map.retired(), 0);
 }
+
+
+#[test]
+fn bounded_operations_survive_parallel_disjoint_key_workloads() {
+    let map = Arc::new(EpochMap::<u64, u64, 256>::new());
+    let mut workers = Vec::new();
+
+    for worker in 0..4u64 {
+        let map = Arc::clone(&map);
+        workers.push(thread::spawn(move || {
+            for offset in 0..32u64 {
+                let key = worker * 32 + offset;
+                let mut inserted = false;
+                for _ in 0..100_000 {
+                    match map.try_insert_bounded(key, key ^ 0x5a5a) {
+                        InsertResult::Inserted => {
+                            inserted = true;
+                            break;
+                        }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Replaced(_) => panic!("disjoint key unexpectedly existed"),
+                        InsertResult::Full => panic!("capacity unexpectedly exhausted"),
+                    }
+                }
+                assert!(inserted, "bounded insertion retry budget exhausted for {key}");
+
+                let mut found = false;
+                for _ in 0..100_000 {
+                    match map.try_get_bounded(&key) {
+                        LookupResult::Found(value) => {
+                            assert_eq!(value, key ^ 0x5a5a);
+                            found = true;
+                            break;
+                        }
+                        LookupResult::Busy => thread::yield_now(),
+                        LookupResult::NotFound => thread::yield_now(),
+                    }
+                }
+                assert!(found, "bounded lookup retry budget exhausted for {key}");
+            }
+        }));
+    }
+
+    for worker in workers {
+        worker.join().expect("bounded worker panicked");
+    }
+
+    assert_eq!(map.len(), 128);
+    for key in 0..128u64 {
+        assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key ^ 0x5a5a));
+    }
+}
