@@ -1177,3 +1177,56 @@ fn bounded_operations_survive_parallel_disjoint_key_workloads() {
         assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key ^ 0x5a5a));
     }
 }
+
+
+#[test]
+fn bounded_replacement_never_exposes_a_missing_value_to_concurrent_readers() {
+    let map = Arc::new(EpochMap::<u64, u64, 64>::new());
+    assert_eq!(map.try_insert_bounded(1, 0), InsertResult::Inserted);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let missing = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+
+    for _ in 0..3 {
+        let map = Arc::clone(&map);
+        let stop = Arc::clone(&stop);
+        let missing = Arc::clone(&missing);
+        readers.push(thread::spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                match map.try_get_bounded(&1) {
+                    LookupResult::Found(_) | LookupResult::Busy => {}
+                    LookupResult::NotFound => {
+                        missing.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+
+    for value in 1..20_001u64 {
+        let mut replaced = false;
+        for _ in 0..100_000 {
+            match map.try_insert_bounded(1, value) {
+                InsertResult::Replaced(_) => {
+                    replaced = true;
+                    break;
+                }
+                InsertResult::Busy => thread::yield_now(),
+                InsertResult::Inserted => panic!("existing key was unexpectedly reinserted"),
+                InsertResult::Full => panic!("single-key map reported full"),
+            }
+        }
+        assert!(replaced, "replacement retry budget exhausted at {value}");
+    }
+
+    stop.store(true, Ordering::Release);
+    for reader in readers {
+        reader.join().expect("reader worker panicked");
+    }
+
+    assert!(!missing.load(Ordering::Acquire));
+    assert_eq!(map.try_get_bounded(&1), LookupResult::Found(20_000));
+    assert_eq!(map.len(), 1);
+}
