@@ -5,8 +5,8 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::thread;
 
-const CAP: usize = 1 << 17; // 131072 slots
-const OPS: usize = 50_000; // load factor ~0.38, the table never fills
+const CAP: usize = 1 << 14; // 16384: avoid multi-megabyte inline stack objects // 131072 slots
+const OPS: usize = 8_000; // Keep the distinct-key workload within fixed capacity // load factor ~0.38, the table never fills
 const THREADS: usize = 4;
 
 fn bench_hot_key(c: &mut Criterion) {
