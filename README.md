@@ -96,3 +96,6 @@ cargo bench --bench contention -- --noplot
 Each worker uses a fixed, worker-specific PRNG seed; key selection and operation mix are generated before timing. The benchmark covers broad and hot key spaces, multiple thread counts, read/write mixes, throughput, and p50/p99/p99.9 operation latency. Criterion's machine-dependent measurements are not treated as portable performance claims.
 
 The manually triggered **Reproducible contention benchmarks** workflow records the runner CPU model, topology, governor when exposed, process affinity, kernel, and Rust toolchain, then uploads the raw Criterion output as a 90-day artifact. Compare runs only when the recorded environments are materially equivalent.
+
+
+Benchmark commands: `cargo bench --bench contention` and `cargo bench --bench vs_dashmap`. Reported throughput and p50/p99 latency are runner-specific; CI measurements are not universal performance claims.
