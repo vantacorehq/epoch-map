@@ -13,6 +13,7 @@ const BUSY: usize = 1;
 struct ModelSlot {
     state: AtomicUsize,
     readers: AtomicUsize,
+    active_readers: AtomicUsize,
     value: AtomicUsize,
     writer_active: AtomicBool,
 }
@@ -23,6 +24,7 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
         let slot = Arc::new(ModelSlot {
             state: AtomicUsize::new(OCCUPIED),
             readers: AtomicUsize::new(0),
+            active_readers: AtomicUsize::new(0),
             value: AtomicUsize::new(11),
             writer_active: AtomicBool::new(false),
         });
@@ -35,9 +37,10 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
 
             reader_slot.readers.fetch_add(1, Ordering::SeqCst);
             if reader_slot.state.load(Ordering::SeqCst) == OCCUPIED {
-                assert!(!reader_slot.writer_active.load(Ordering::SeqCst));
+                reader_slot.active_readers.fetch_add(1, Ordering::SeqCst);
                 let observed = reader_slot.value.load(Ordering::Relaxed);
                 assert!(observed == 11 || observed == 29);
+                reader_slot.active_readers.fetch_sub(1, Ordering::SeqCst);
             }
             reader_slot.readers.fetch_sub(1, Ordering::SeqCst);
         });
@@ -53,6 +56,7 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
                     thread::yield_now();
                 }
                 writer_slot.writer_active.store(true, Ordering::SeqCst);
+                assert_eq!(writer_slot.active_readers.load(Ordering::SeqCst), 0);
                 writer_slot.value.store(29, Ordering::Relaxed);
                 writer_slot.writer_active.store(false, Ordering::SeqCst);
                 writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
@@ -64,6 +68,7 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
         assert_eq!(slot.state.load(Ordering::SeqCst), OCCUPIED);
         assert_eq!(slot.value.load(Ordering::Relaxed), 29);
         assert_eq!(slot.readers.load(Ordering::SeqCst), 0);
+        assert_eq!(slot.active_readers.load(Ordering::SeqCst), 0);
     });
 }
 
