@@ -24,7 +24,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Generate initial lockfile when absent
-        run: if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+        if: hashFiles('Cargo.lock') == ''
+        run: cargo generate-lockfile
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Compile all targets
