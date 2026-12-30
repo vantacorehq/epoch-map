@@ -135,12 +135,16 @@ impl fmt::Display for MapFull {
 struct CachePadded<T>(T);
 
 impl<T> CachePadded<T> {
-    const fn new(value: T) -> Self { Self(value) }
+    const fn new(value: T) -> Self {
+        Self(value)
+    }
 }
 
 impl<T> core::ops::Deref for CachePadded<T> {
     type Target = T;
-    fn deref(&self) -> &Self::Target { &self.0 }
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 #[repr(align(64))]
