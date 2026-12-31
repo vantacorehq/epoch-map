@@ -975,3 +975,39 @@ fn batched_lookups_hold_one_reclamation_admission_for_the_batch() {
     assert_eq!(output, [Some(10), None, None]);
     assert_eq!(map.try_advance_and_reclaim(), 0);
 }
+
+#[test]
+fn batched_removal_amortizes_gate_and_preserves_tombstone_accounting() {
+    let map = EpochMap::<u64, u64, 16>::new();
+    for key in 1..=6 {
+        assert_eq!(map.insert(key, key * 10), None);
+    }
+
+    let keys = [2, 4, 2, 99, 6];
+    let mut removed = [None; 5];
+    map.remove_many_into(&keys, &mut removed);
+
+    assert_eq!(removed, [Some(20), Some(40), None, None, Some(60)]);
+    assert_eq!(map.len(), 3);
+    assert_eq!(map.retired(), 3);
+    assert_eq!(map.get(&2), None);
+    assert_eq!(map.get(&4), None);
+    assert_eq!(map.get(&6), None);
+    assert_eq!(map.get(&1), Some(10));
+    assert_eq!(map.get(&3), Some(30));
+    assert_eq!(map.get(&5), Some(50));
+
+    // Two tombstones are at the safe end of their probe chains. The
+    // remaining tombstone must stay until the live entries blocking its
+    // probe chain are removed.
+    assert_eq!(map.try_advance_and_reclaim(), 2);
+    assert_eq!(map.retired(), 1);
+    assert_eq!(map.len(), 3);
+
+    for key in [1, 3, 5] {
+        assert_eq!(map.remove(&key), Some(key * 10));
+    }
+    assert_eq!(map.try_advance_and_reclaim(), 4);
+    assert_eq!(map.retired(), 0);
+    assert_eq!(map.len(), 0);
+}
