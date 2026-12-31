@@ -2,7 +2,7 @@
 //! This checks the ordering protocol independently of the production atomics.
 
 use loom::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
     Arc,
 };
 use loom::thread;
