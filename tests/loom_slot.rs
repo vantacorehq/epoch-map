@@ -78,6 +78,7 @@ fn a_reader_that_races_with_busy_publication_never_reads_the_mutating_value() {
         let slot = Arc::new(ModelSlot {
             state: AtomicUsize::new(OCCUPIED),
             readers: AtomicUsize::new(0),
+            active_readers: AtomicUsize::new(0),
             value: AtomicUsize::new(11),
             writer_active: AtomicBool::new(false),
         });
