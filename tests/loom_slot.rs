@@ -1,9 +1,8 @@
 //! Small-state Loom model of the slot reader/writer handshake used by EpochMap.
-//! This checks the ordering protocol independently of the production atomics.
 
 use loom::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc,
+    Arc, Barrier,
 };
 use loom::thread;
 
@@ -17,39 +16,79 @@ struct ModelSlot {
 }
 
 #[test]
-fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
+fn writer_waits_for_a_reader_that_pinned_before_busy_publication() {
     loom::model(|| {
         let slot = Arc::new(ModelSlot {
             state: AtomicUsize::new(OCCUPIED),
             readers: AtomicUsize::new(0),
             value: AtomicUsize::new(11),
         });
+        let rendezvous = Arc::new(Barrier::new(2));
 
         let reader_slot = Arc::clone(&slot);
+        let reader_barrier = Arc::clone(&rendezvous);
         let reader = thread::spawn(move || {
             reader_slot.readers.fetch_add(1, Ordering::SeqCst);
+            reader_barrier.wait();
             if reader_slot.state.load(Ordering::SeqCst) == OCCUPIED {
-                let observed = reader_slot.value.load(Ordering::Relaxed);
-                assert!(observed == 11 || observed == 29);
+                assert_eq!(reader_slot.value.load(Ordering::Relaxed), 11);
             }
             reader_slot.readers.fetch_sub(1, Ordering::SeqCst);
         });
 
         let writer_slot = Arc::clone(&slot);
         let writer = thread::spawn(move || {
-            if writer_slot
+            rendezvous.wait();
+            writer_slot
                 .state
                 .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                while writer_slot.readers.load(Ordering::SeqCst) != 0 {
-                    thread::yield_now();
-                }
-                writer_slot.value.store(17, Ordering::Relaxed);
+                .unwrap();
+            while writer_slot.readers.load(Ordering::SeqCst) != 0 {
                 thread::yield_now();
-                writer_slot.value.store(29, Ordering::Relaxed);
-                writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
             }
+            writer_slot.value.store(29, Ordering::Relaxed);
+            writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
+        });
+
+        reader.join().unwrap();
+        writer.join().unwrap();
+        assert_eq!(slot.state.load(Ordering::SeqCst), OCCUPIED);
+        assert_eq!(slot.value.load(Ordering::Relaxed), 29);
+        assert_eq!(slot.readers.load(Ordering::SeqCst), 0);
+    });
+}
+
+#[test]
+fn reader_entering_after_busy_publication_never_reads_the_payload() {
+    loom::model(|| {
+        let slot = Arc::new(ModelSlot {
+            state: AtomicUsize::new(OCCUPIED),
+            readers: AtomicUsize::new(0),
+            value: AtomicUsize::new(11),
+        });
+        let rendezvous = Arc::new(Barrier::new(2));
+
+        let writer_slot = Arc::clone(&slot);
+        let writer_barrier = Arc::clone(&rendezvous);
+        let writer = thread::spawn(move || {
+            writer_slot
+                .state
+                .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                .unwrap();
+            writer_barrier.wait();
+            while writer_slot.readers.load(Ordering::SeqCst) != 0 {
+                thread::yield_now();
+            }
+            writer_slot.value.store(29, Ordering::Relaxed);
+            writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
+        });
+
+        let reader_slot = Arc::clone(&slot);
+        let reader = thread::spawn(move || {
+            reader_slot.readers.fetch_add(1, Ordering::SeqCst);
+            rendezvous.wait();
+            assert_eq!(reader_slot.state.load(Ordering::SeqCst), BUSY);
+            reader_slot.readers.fetch_sub(1, Ordering::SeqCst);
         });
 
         reader.join().unwrap();
