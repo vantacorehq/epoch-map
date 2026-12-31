@@ -14,7 +14,6 @@ struct ModelSlot {
     state: AtomicUsize,
     readers: AtomicUsize,
     value: AtomicUsize,
-    writer_active: AtomicBool,
 }
 
 #[test]
@@ -24,14 +23,12 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
             state: AtomicUsize::new(OCCUPIED),
             readers: AtomicUsize::new(0),
             value: AtomicUsize::new(11),
-            writer_active: AtomicBool::new(false),
         });
 
         let reader_slot = Arc::clone(&slot);
         let reader = thread::spawn(move || {
             reader_slot.readers.fetch_add(1, Ordering::SeqCst);
             if reader_slot.state.load(Ordering::SeqCst) == OCCUPIED {
-                assert!(!reader_slot.writer_active.load(Ordering::SeqCst));
                 let observed = reader_slot.value.load(Ordering::Relaxed);
                 assert!(observed == 11 || observed == 29);
             }
@@ -48,9 +45,9 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
                 while writer_slot.readers.load(Ordering::SeqCst) != 0 {
                     thread::yield_now();
                 }
-                writer_slot.writer_active.store(true, Ordering::SeqCst);
+                writer_slot.value.store(17, Ordering::Relaxed);
+                thread::yield_now();
                 writer_slot.value.store(29, Ordering::Relaxed);
-                writer_slot.writer_active.store(false, Ordering::SeqCst);
                 writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
             }
         });
@@ -70,7 +67,6 @@ fn a_reader_that_races_with_busy_publication_never_reads_the_mutating_value() {
             state: AtomicUsize::new(OCCUPIED),
             readers: AtomicUsize::new(0),
             value: AtomicUsize::new(11),
-            writer_active: AtomicBool::new(false),
         });
 
         let reader_slot = Arc::clone(&slot);
@@ -78,7 +74,6 @@ fn a_reader_that_races_with_busy_publication_never_reads_the_mutating_value() {
             reader_slot.readers.fetch_add(1, Ordering::SeqCst);
             let state = reader_slot.state.load(Ordering::SeqCst);
             if state == OCCUPIED {
-                assert!(!reader_slot.writer_active.load(Ordering::SeqCst));
                 let value = reader_slot.value.load(Ordering::Relaxed);
                 assert!(value == 11 || value == 29);
             }
@@ -95,9 +90,9 @@ fn a_reader_that_races_with_busy_publication_never_reads_the_mutating_value() {
                 while writer_slot.readers.load(Ordering::SeqCst) != 0 {
                     thread::yield_now();
                 }
-                writer_slot.writer_active.store(true, Ordering::SeqCst);
+                writer_slot.value.store(17, Ordering::Relaxed);
+                thread::yield_now();
                 writer_slot.value.store(29, Ordering::Relaxed);
-                writer_slot.writer_active.store(false, Ordering::SeqCst);
                 writer_slot.state.store(OCCUPIED, Ordering::SeqCst);
             }
         });
