@@ -31,10 +31,6 @@ fn writer_never_mutates_value_while_a_reader_holds_a_pin() {
 
         let reader_slot = Arc::clone(&slot);
         let reader = thread::spawn(move || {
-            if reader_slot.state.load(Ordering::SeqCst) != OCCUPIED {
-                return;
-            }
-
             reader_slot.readers.fetch_add(1, Ordering::SeqCst);
             if reader_slot.state.load(Ordering::SeqCst) == OCCUPIED {
                 reader_slot.active_readers.fetch_add(1, Ordering::SeqCst);
@@ -85,16 +81,14 @@ fn a_reader_that_races_with_busy_publication_never_reads_the_mutating_value() {
 
         let reader_slot = Arc::clone(&slot);
         let reader = thread::spawn(move || {
-            if reader_slot.state.load(Ordering::SeqCst) == OCCUPIED {
-                reader_slot.readers.fetch_add(1, Ordering::SeqCst);
-                let state = reader_slot.state.load(Ordering::SeqCst);
-                if state == OCCUPIED {
-                    assert!(!reader_slot.writer_active.load(Ordering::SeqCst));
-                    let value = reader_slot.value.load(Ordering::Relaxed);
-                    assert!(value == 11 || value == 29);
-                }
-                reader_slot.readers.fetch_sub(1, Ordering::SeqCst);
+            reader_slot.readers.fetch_add(1, Ordering::SeqCst);
+            let state = reader_slot.state.load(Ordering::SeqCst);
+            if state == OCCUPIED {
+                assert!(!reader_slot.writer_active.load(Ordering::SeqCst));
+                let value = reader_slot.value.load(Ordering::Relaxed);
+                assert!(value == 11 || value == 29);
             }
+            reader_slot.readers.fetch_sub(1, Ordering::SeqCst);
         });
 
         let writer_slot = Arc::clone(&slot);
