@@ -130,7 +130,10 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
         let vw = value.to_word();
         let start = Self::start(kw);
         let shard = &self.insert_locks[start % crate::INSERT_SHARDS];
-        if shard.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        if shard
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
             return InsertResult::Busy;
         }
         let _insert = InsertLock(shard);
@@ -143,8 +146,16 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                 EMPTY => {
                     let target = first_tombstone.unwrap_or(index);
                     let target_slot = &self.slots[target];
-                    let expected = if first_tombstone.is_some() { TOMBSTONE } else { EMPTY };
-                    if target_slot.state.compare_exchange(expected, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    let expected = if first_tombstone.is_some() {
+                        TOMBSTONE
+                    } else {
+                        EMPTY
+                    };
+                    if target_slot
+                        .state
+                        .compare_exchange(expected, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
                         return InsertResult::Busy;
                     }
                     target_slot.key.store(kw, Ordering::Relaxed);
@@ -161,7 +172,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                     if slot.key.load(Ordering::Relaxed) != kw {
                         continue;
                     }
-                    if slot.state.compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    if slot
+                        .state
+                        .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
                         return InsertResult::Busy;
                     }
                     if slot.key.load(Ordering::Relaxed) != kw {
@@ -179,7 +194,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                 }
                 TOMBSTONE => {
                     if slot.key.load(Ordering::Relaxed) == kw {
-                        if slot.state.compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                        if slot
+                            .state
+                            .compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
                             return InsertResult::Busy;
                         }
                         slot.value.store(vw, Ordering::Relaxed);
