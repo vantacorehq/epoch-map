@@ -217,7 +217,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
 
         if let Some(index) = first_tombstone {
             let slot = &self.slots[index];
-            if slot.state.compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            if slot
+                .state
+                .compare_exchange(TOMBSTONE, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
                 return InsertResult::Busy;
             }
             slot.key.store(kw, Ordering::Relaxed);
@@ -255,7 +259,11 @@ impl<K: Word, V: Word, const N: usize> EpochMap<K, V, N> {
                     if slot.key.load(Ordering::Relaxed) != kw {
                         continue;
                     }
-                    if slot.state.compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    if slot
+                        .state
+                        .compare_exchange(OCCUPIED, BUSY, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
                         return RemoveResult::Busy;
                     }
                     if slot.key.load(Ordering::Relaxed) != kw {
