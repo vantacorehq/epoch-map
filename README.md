@@ -60,6 +60,36 @@ This is a bounded model of the synchronization protocol, not a formal proof of e
 - `pin(tid)` is an RAII batch registration. Overlapping batches must use distinct ids below `MAX_THREADS`; duplicate active ids panic.
 - Manual `enter` / `exit` registration is available when the caller manages the lifecycle directly.
 
+
+## Bounded operations
+
+The bounded API reports contention instead of spinning internally:
+
+```rust
+use epoch_map::{EpochMap, InsertResult, LookupResult, RemoveResult};
+
+let map = EpochMap::<u64, u64, 1024>::new();
+assert_eq!(map.try_insert_bounded(7, 91), InsertResult::Inserted);
+
+match map.try_get_bounded(&7) {
+    LookupResult::Found(value) => assert_eq!(value, 91),
+    LookupResult::NotFound => unreachable!("key was inserted"),
+    LookupResult::Busy => {
+        // Apply an application-defined retry or overload policy.
+    }
+}
+
+assert_eq!(map.try_insert_bounded(7, 92), InsertResult::Replaced(91));
+assert_eq!(map.try_remove_bounded(&7), RemoveResult::Removed(92));
+```
+
+Each operation visits at most N slots and returns `Busy` when a slot, insertion
+shard, reader registration, or reclamation transition is contended. `Full`
+means the insertion completed its probe sequence without finding a reusable
+slot. This bounds algorithmic attempts, not wall-clock latency; atomic operations
+and scheduler preemption remain outside the map's control. Existing convenience
+APIs retain their original blocking/spinning behavior.
+
 ## Whole-table reset
 
 `try_clear()` provides a non-blocking reset for cache flushes and generation changes. It returns `Err(MapBusy)` while a map operation or explicit epoch batch is active. Once quiescent, it clears slot state and counters without reallocating the table.
