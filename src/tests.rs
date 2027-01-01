@@ -1047,9 +1047,7 @@ fn bounded_api_reuses_tombstones_without_shadowing_colliding_keys() {
     let mut pair = None;
     'search: for first in 0..256u64 {
         for second in first + 1..512u64 {
-            if EpochMap::<u64, u64, 32>::start(first)
-                == EpochMap::<u64, u64, 32>::start(second)
-            {
+            if EpochMap::<u64, u64, 32>::start(first) == EpochMap::<u64, u64, 32>::start(second) {
                 pair = Some((first, second));
                 break 'search;
             }
@@ -1059,7 +1057,10 @@ fn bounded_api_reuses_tombstones_without_shadowing_colliding_keys() {
     assert_eq!(map.try_insert_bounded(first, 10), InsertResult::Inserted);
     assert_eq!(map.try_insert_bounded(second, 20), InsertResult::Inserted);
     assert_eq!(map.try_remove_bounded(&first), RemoveResult::Removed(10));
-    assert_eq!(map.try_insert_bounded(second, 21), InsertResult::Replaced(20));
+    assert_eq!(
+        map.try_insert_bounded(second, 21),
+        InsertResult::Replaced(20)
+    );
     assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
     assert_eq!(map.try_remove_bounded(&second), RemoveResult::Removed(21));
 }
@@ -1089,7 +1090,10 @@ fn bounded_api_survives_parallel_disjoint_key_workloads() {
                 let mut inserted = false;
                 for _ in 0..10_000 {
                     match map.try_insert_bounded(key, key ^ 0x5a5a) {
-                        InsertResult::Inserted => { inserted = true; break; }
+                        InsertResult::Inserted => {
+                            inserted = true;
+                            break;
+                        }
                         InsertResult::Busy => thread::yield_now(),
                         InsertResult::Replaced(_) => panic!("disjoint key unexpectedly existed"),
                         InsertResult::Full => panic!("capacity unexpectedly exhausted"),
@@ -1110,10 +1114,7 @@ fn bounded_api_survives_parallel_disjoint_key_workloads() {
                         LookupResult::Busy | LookupResult::NotFound => thread::yield_now(),
                     }
                 }
-                assert!(
-                    found,
-                    "bounded lookup retry budget exhausted for {key}"
-                );
+                assert!(found, "bounded lookup retry budget exhausted for {key}");
             }
         }));
     }
