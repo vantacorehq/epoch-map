@@ -1011,3 +1011,97 @@ fn batched_removal_amortizes_gate_and_preserves_tombstone_accounting() {
     assert_eq!(map.retired(), 0);
     assert_eq!(map.len(), 0);
 }
+
+#[test]
+fn bounded_api_reports_found_absent_and_full() {
+    use super::{InsertResult, LookupResult};
+    let map = EpochMap::<u64, u64, 4>::new();
+    assert_eq!(map.try_get_bounded(&7), LookupResult::NotFound);
+    for key in 0..4 {
+        assert_eq!(map.try_insert_bounded(key, key + 10), InsertResult::Inserted);
+        assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key + 10));
+    }
+    assert_eq!(map.try_insert_bounded(99, 1), InsertResult::Full);
+}
+
+#[test]
+fn bounded_api_replaces_and_removes_without_losing_values() {
+    use super::{InsertResult, LookupResult, RemoveResult};
+    let map = EpochMap::<u64, u64, 16>::new();
+    assert_eq!(map.try_insert_bounded(5, 10), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(5, 11), InsertResult::Replaced(10));
+    assert_eq!(map.try_get_bounded(&5), LookupResult::Found(11));
+    assert_eq!(map.try_remove_bounded(&5), RemoveResult::Removed(11));
+    assert_eq!(map.try_remove_bounded(&5), RemoveResult::NotFound);
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.retired(), 1);
+}
+
+#[test]
+fn bounded_api_reuses_tombstones_without_shadowing_colliding_keys() {
+    use super::{InsertResult, LookupResult, RemoveResult};
+    let map = EpochMap::<u64, u64, 32>::new();
+    let mut pair = None;
+    'search: for first in 0..256u64 {
+        for second in first + 1..512u64 {
+            if EpochMap::<u64, u64, 32>::start(first) == EpochMap::<u64, u64, 32>::start(second) {
+                pair = Some((first, second));
+                break 'search;
+            }
+        }
+    }
+    let (first, second) = pair.unwrap();
+    assert_eq!(map.try_insert_bounded(first, 10), InsertResult::Inserted);
+    assert_eq!(map.try_insert_bounded(second, 20), InsertResult::Inserted);
+    assert_eq!(map.try_remove_bounded(&first), RemoveResult::Removed(10));
+    assert_eq!(map.try_insert_bounded(second, 21), InsertResult::Replaced(20));
+    assert_eq!(map.try_get_bounded(&second), LookupResult::Found(21));
+    assert_eq!(map.try_remove_bounded(&second), RemoveResult::Removed(21));
+}
+
+#[test]
+fn bounded_api_reports_reclamation_contention() {
+    use super::{InsertResult, LookupResult, RemoveResult};
+    let map = EpochMap::<u64, u64, 16>::new();
+    map.reclaiming.store(true, Ordering::SeqCst);
+    assert_eq!(map.try_get_bounded(&1), LookupResult::Busy);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Busy);
+    assert_eq!(map.try_remove_bounded(&1), RemoveResult::Busy);
+    map.reclaiming.store(false, Ordering::SeqCst);
+    assert_eq!(map.try_insert_bounded(1, 10), InsertResult::Inserted);
+}
+
+#[test]
+fn bounded_api_survives_parallel_disjoint_key_workloads() {
+    use super::{InsertResult, LookupResult};
+    let map = Arc::new(EpochMap::<u64, u64, 256>::new());
+    let mut workers = Vec::new();
+    for worker in 0..4u64 {
+        let map = Arc::clone(&map);
+        workers.push(thread::spawn(move || {
+            for offset in 0..32u64 {
+                let key = worker * 32 + offset;
+                let mut inserted = false;
+                for _ in 0..10_000 {
+                    match map.try_insert_bounded(key, key ^ 0x5a5a) {
+                        InsertResult::Inserted => { inserted = true; break; }
+                        InsertResult::Busy => thread::yield_now(),
+                        InsertResult::Replaced(_) => panic!("disjoint key unexpectedly existed"),
+                        InsertResult::Full => panic!("capacity unexpectedly exhausted"),
+                    }
+                }
+                assert!(inserted, "bounded insertion retry budget exhausted for {key}");
+                let mut found = false;
+                for _ in 0..10_000 {
+                    match map.try_get_bounded(&key) {
+                        LookupResult::Found(value) => { assert_eq!(value, key ^ 0x5a5a); found = true; break; }
+                        LookupResult::Busy | LookupResult::NotFound => thread::yield_now(),
+                    }
+                }
+                assert!(found, "bounded lookup retry budget exhausted for {key}");
+            }
+        }));
+    }
+    for worker in workers { worker.join().expect("bounded worker panicked"); }
+    assert_eq!(map.len(), 128);
+}
