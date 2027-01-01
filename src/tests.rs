@@ -1018,7 +1018,10 @@ fn bounded_api_reports_found_absent_and_full() {
     let map = EpochMap::<u64, u64, 4>::new();
     assert_eq!(map.try_get_bounded(&7), LookupResult::NotFound);
     for key in 0..4 {
-        assert_eq!(map.try_insert_bounded(key, key + 10), InsertResult::Inserted);
+        assert_eq!(
+            map.try_insert_bounded(key, key + 10),
+            InsertResult::Inserted
+        );
         assert_eq!(map.try_get_bounded(&key), LookupResult::Found(key + 10));
     }
     assert_eq!(map.try_insert_bounded(99, 1), InsertResult::Full);
@@ -1044,7 +1047,9 @@ fn bounded_api_reuses_tombstones_without_shadowing_colliding_keys() {
     let mut pair = None;
     'search: for first in 0..256u64 {
         for second in first + 1..512u64 {
-            if EpochMap::<u64, u64, 32>::start(first) == EpochMap::<u64, u64, 32>::start(second) {
+            if EpochMap::<u64, u64, 32>::start(first)
+                == EpochMap::<u64, u64, 32>::start(second)
+            {
                 pair = Some((first, second));
                 break 'search;
             }
@@ -1090,7 +1095,10 @@ fn bounded_api_survives_parallel_disjoint_key_workloads() {
                         InsertResult::Full => panic!("capacity unexpectedly exhausted"),
                     }
                 }
-                assert!(inserted, "bounded insertion retry budget exhausted for {key}");
+                assert!(
+                    inserted,
+                    "bounded insertion retry budget exhausted for {key}"
+                );
                 let mut found = false;
                 for _ in 0..10_000 {
                     match map.try_get_bounded(&key) {
@@ -1098,10 +1106,15 @@ fn bounded_api_survives_parallel_disjoint_key_workloads() {
                         LookupResult::Busy | LookupResult::NotFound => thread::yield_now(),
                     }
                 }
-                assert!(found, "bounded lookup retry budget exhausted for {key}");
+                assert!(
+                    found,
+                    "bounded lookup retry budget exhausted for {key}"
+                );
             }
         }));
     }
-    for worker in workers { worker.join().expect("bounded worker panicked"); }
+    for worker in workers {
+        worker.join().expect("bounded worker panicked");
+    }
     assert_eq!(map.len(), 128);
 }
