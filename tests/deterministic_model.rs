@@ -26,9 +26,17 @@ fn seeded_state_machine_matches_reference_model() {
             0 | 1 => {
                 if reference.contains_key(&key) || reference.len() < CAPACITY {
                     let expected = reference.insert(key, value);
-                    assert_eq!(map.try_insert(key, value), Ok(expected), "insert mismatch at step {step}");
+                    assert_eq!(
+                        map.try_insert(key, value),
+                        Ok(expected),
+                        "insert mismatch at step {step}"
+                    );
                 } else {
-                    assert_eq!(map.try_insert(key, value), Err(MapFull), "full-table mismatch at step {step}");
+                    assert_eq!(
+                        map.try_insert(key, value),
+                        Err(MapFull),
+                        "full-table mismatch at step {step}"
+                    );
                 }
             }
             2 => {
@@ -37,23 +45,43 @@ fn seeded_state_machine_matches_reference_model() {
                 assert_eq!(actual, expected, "remove mismatch at step {step}");
             }
             3 => {
-                assert_eq!(map.get(&key), reference.get(&key).copied(), "get mismatch at step {step}");
+                assert_eq!(
+                    map.get(&key),
+                    reference.get(&key).copied(),
+                    "get mismatch at step {step}"
+                );
             }
             _ => {
                 if let Some(&expected) = reference.get(&key) {
-                    assert_eq!(map.try_get_or_insert(key, value), Ok(expected), "existing-key mismatch at step {step}");
+                    assert_eq!(
+                        map.try_get_or_insert(key, value),
+                        Ok(expected),
+                        "existing-key mismatch at step {step}"
+                    );
                 } else if reference.len() < CAPACITY {
-                    assert_eq!(map.try_get_or_insert(key, value), Ok(value), "insert-if-absent mismatch at step {step}");
+                    assert_eq!(
+                        map.try_get_or_insert(key, value),
+                        Ok(value),
+                        "insert-if-absent mismatch at step {step}"
+                    );
                     reference.insert(key, value);
                 } else {
-                    assert_eq!(map.try_get_or_insert(key, value), Err(MapFull), "full get-or-insert mismatch at step {step}");
+                    assert_eq!(
+                        map.try_get_or_insert(key, value),
+                        Err(MapFull),
+                        "full get-or-insert mismatch at step {step}"
+                    );
                 }
             }
         }
 
         assert_eq!(map.len(), reference.len(), "length mismatch at step {step}");
         for (&expected_key, &expected_value) in &reference {
-            assert_eq!(map.get(&expected_key), Some(expected_value), "lost key at step {step}");
+            assert_eq!(
+                map.get(&expected_key),
+                Some(expected_value),
+                "lost key at step {step}"
+            );
         }
 
         if step % 127 == 0 {
