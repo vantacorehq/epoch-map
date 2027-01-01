@@ -1102,7 +1102,11 @@ fn bounded_api_survives_parallel_disjoint_key_workloads() {
                 let mut found = false;
                 for _ in 0..10_000 {
                     match map.try_get_bounded(&key) {
-                        LookupResult::Found(value) => { assert_eq!(value, key ^ 0x5a5a); found = true; break; }
+                        LookupResult::Found(value) => {
+                            assert_eq!(value, key ^ 0x5a5a);
+                            found = true;
+                            break;
+                        }
                         LookupResult::Busy | LookupResult::NotFound => thread::yield_now(),
                     }
                 }
