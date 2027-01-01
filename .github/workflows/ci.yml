@@ -8,7 +8,7 @@ concurrency:
   group: epoch-map-ci
   cancel-in-progress: true
 permissions:
-  contents: write
+  contents: read
 jobs:
   verify:
     strategy:
